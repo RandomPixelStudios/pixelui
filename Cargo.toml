@@ -1,0 +1,15 @@
+[package]
+name = "pixelqt"
+version = "0.1.0"
+edition = "2024"
+description = "A small, self-rendering GUI toolkit for Rust (winit + tiny-skia + fontdue)"
+license = "MIT"
+repository = "https://github.com/RandomPixelStudios/pixelqt"
+keywords = ["gui", "toolkit", "widgets"]
+categories = ["gui"]
+
+[dependencies]
+fontdue = "0.9.5"
+softbuffer = "0.4.8"
+tiny-skia = "0.12.0"
+winit = "0.30"
