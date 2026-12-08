@@ -45,7 +45,13 @@ impl Ui<'_> {
         let tc = if self.enabled { t.button_text } else { t.disabled };
         if let Some(img) = icon {
             let s = (r.h - 6.0).min(r.w - 6.0).min(img.height() as f32 * 2.0);
-            self.image(r.centered(s, s), img);
+            if text.is_empty() { self.image(r.centered(s, s), img); }
+            else {
+                // icon left, text right of it
+                let x = r.x + 4.0;
+                self.image(Rect::new(x, r.y + (r.h - s) / 2.0, s, s), img);
+                self.text_in(Rect::new(x + s + 4.0, r.y, r.right() - x - s - 6.0, r.h), text, FontId::Sans, t.font_size, tc, 0.0);
+            }
         } else {
             self.text_in(r.shrink2(3.0, 0.0), text, FontId::Sans, t.font_size, tc, 0.5);
         }
