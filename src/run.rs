@@ -90,6 +90,7 @@ impl<A: App> Runner<A> {
             let mut ui = Ui { s: &mut self.sh, win: MAIN_WINDOW, rect: full, clip: full, layer: layer::BASE, enabled: true };
             let bg = ui.theme().window; ui.fill(full, bg);
             self.app.update(&mut ui);
+            ui.draw_toasts();
         }
         let declared: Vec<u64> = self.sh.declared.iter().map(|d| d.0).collect();
         self.sh.frames.retain(|k, _| *k == MAIN_WINDOW || declared.contains(k));

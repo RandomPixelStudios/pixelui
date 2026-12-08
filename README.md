@@ -26,11 +26,20 @@ pixelui redraws only when something changed, and a `Waker` lets background threa
 | Input | `text_edit` (selection, clipboard, password), `combo`, `combo_edit` (with history), `text_area` (multi-line editor with undo/redo, search and replace, line numbers, word wrap) |
 | Lists | `table` (virtual rows, resizable columns, sortable header, keyboard cursor), `list_box`, scroll bars |
 | Menus | `menu_bar`, popup and context menus with sub-menus, check items, keyboard navigation |
-| Containers | `modal` dialogs (stackable, movable), `tab_bar`, `splitter`, `group_box`, `progress` |
+| Numbers & switches | `slider`, `spin_box`, `toggle`, `progress`, `spinner` |
+| Trees | `tree` with `TreeItem` / `TreeState` (expand/collapse with mouse and arrow keys, icons) |
+| Containers | `modal` dialogs (stackable, movable), `tab_bar`, `splitter`, `group_box`, `scroll_area` |
+| Layout | rectangle cutting (`take_top`, `split_h`, …) plus `row` and `form_row` for forms |
+| Dialogs | `FileDialog` (open, save, choose folder; filters, hidden files), `toast` notifications |
 | Windows | `ui.window(...)` opens more OS windows |
 
 Also included: an embedded DejaVu font with system fallbacks for CJK, light/dark/system themes, HiDPI,
 clipboard, file drag and drop into the window, and images.
+
+## Examples
+
+`cargo run --example gallery` shows the basic widgets, `cargo run --example showcase` the newer ones
+(scroll area, slider, spin box, toggle, spinner, toast, tree, file dialog).
 
 ## Example
 

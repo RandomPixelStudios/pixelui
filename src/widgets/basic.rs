@@ -109,7 +109,7 @@ impl Ui<'_> {
         let fr = Rect::new(r.x, r.y + lh / 2.0, r.w, r.h - lh / 2.0);
         self.stroke_rounded(fr, t.border, 1.0, t.radius);
         if !title.is_empty() {
-            let tw = self.text_width(title) + 8.0;
+            let tw = fonts::text_width(FontId::Bold, t.font_size, title) + 8.0;
             self.fill(Rect::new(r.x + 8.0, r.y, tw, lh), t.window);
             self.label_bold(Rect::new(r.x + 12.0, r.y, tw + 4.0, lh), title);
         }

@@ -64,6 +64,7 @@ pub(crate) struct Memory {
     pub focus_order_prev: Vec<Id>,
     pub focus_seen: bool,
     pub tooltip: Option<(Id, Instant)>,
+    pub toasts: Vec<(String, Instant)>,
 }
 
 pub(crate) struct Frame {
@@ -324,6 +325,7 @@ impl<'a> Ui<'a> {
         let mut ui = Ui { s: &mut *self.s, win: k, rect: full, clip: full, layer: layer::BASE, enabled: true };
         let bg = ui.theme().window; ui.fill(full, bg);
         f(&mut ui);
+        ui.draw_toasts();
         true
     }
 }

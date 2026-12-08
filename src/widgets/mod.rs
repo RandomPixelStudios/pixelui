@@ -1,4 +1,5 @@
 mod basic;
+mod extra;
 mod containers;
 mod menu;
 mod scroll;
@@ -7,6 +8,7 @@ mod text_area;
 mod text_edit;
 
 pub use containers::TabResponse;
+pub use extra::{glob, FileDialog, FileMode, TreeItem, TreeResponse, TreeState};
 pub use menu::{Menu, MenuBar};
 pub use scroll::SCROLLBAR;
 pub use table::{CellFn, Column, TableOpts, TableResponse, TableState};
