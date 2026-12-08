@@ -1,4 +1,4 @@
-# pixelqt
+# pixelui
 
 A small, self-rendering GUI toolkit for Rust, made by RandomPixelStudios for
 [PixelCommander](https://github.com/RandomPixelStudios/PixelCommander).
@@ -25,12 +25,12 @@ Tab and Shift+Tab move the keyboard focus, and clicking a widget focuses it. Lig
 ## Example
 
 ```rust
-use pixelqt::prelude::*;
+use pixelui::prelude::*;
 
 fn main() {
     App::new("Hello").size(400, 200).run(
         Column::new()
-            .push(Label::new("Hello, pixelqt!"))
+            .push(Label::new("Hello, pixelui!"))
             .push(Button::new("Quit").on_click(|ctx| ctx.quit())),
     );
 }
@@ -40,7 +40,7 @@ fn main() {
 cargo run --example two_panels
 ```
 
-Fonts are loaded from common system locations. Set `PIXELQT_FONT=/path/to/font.ttf` to choose one yourself.
+Fonts are loaded from common system locations. Set `PIXELUI_FONT=/path/to/font.ttf` to choose one yourself.
 
 ## License
 

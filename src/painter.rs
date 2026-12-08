@@ -26,10 +26,10 @@ pub struct Fonts { font: Font, cache: HashMap<(char, u32), (fontdue::Metrics, Ve
 
 impl Fonts {
     pub fn load() -> Self {
-        let data = std::env::var("PIXELQT_FONT").ok().into_iter().chain(FONT_PATHS.iter().map(|s| s.to_string()))
+        let data = std::env::var("PIXELUI_FONT").ok().into_iter().chain(FONT_PATHS.iter().map(|s| s.to_string()))
             .find_map(|p| std::fs::read(p).ok())
-            .expect("pixelqt: no usable font found; set PIXELQT_FONT to a .ttf file");
-        Self { font: Font::from_bytes(data, FontSettings::default()).expect("pixelqt: bad font"), cache: HashMap::new() }
+            .expect("pixelui: no usable font found; set PIXELUI_FONT to a .ttf file");
+        Self { font: Font::from_bytes(data, FontSettings::default()).expect("pixelui: bad font"), cache: HashMap::new() }
     }
     fn glyph(&mut self, c: char, size: f32) -> &(fontdue::Metrics, Vec<u8>) {
         let font = &self.font;

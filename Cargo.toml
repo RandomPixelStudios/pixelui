@@ -1,10 +1,10 @@
 [package]
-name = "pixelqt"
+name = "pixelui"
 version = "0.1.0"
 edition = "2024"
 description = "A small, self-rendering GUI toolkit for Rust (winit + tiny-skia + fontdue)"
 license = "MIT"
-repository = "https://github.com/RandomPixelStudios/pixelqt"
+repository = "https://github.com/RandomPixelStudios/pixelui"
 keywords = ["gui", "toolkit", "widgets"]
 categories = ["gui"]
 

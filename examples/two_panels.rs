@@ -1,5 +1,5 @@
 //! Minimal Total-Commander-style browser: two lists, Tab switches, Enter opens, Backspace goes up.
-use pixelqt::prelude::*;
+use pixelui::prelude::*;
 use std::path::PathBuf;
 
 fn list(dir: &PathBuf) -> Vec<String> {
@@ -25,7 +25,7 @@ fn panel(start: PathBuf) -> ListView {
 
 fn main() {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or("/".into()));
-    App::new("pixelqt – two panels").size(1100, 700).run(
+    App::new("pixelui – two panels").size(1100, 700).run(
         Column::new()
             .push(Row::new().spacing(4.0).push(panel(home.clone())).push(panel(PathBuf::from("/"))))
             .push(Row::new().push(Button::new("F3 View")).push(Button::new("F5 Copy")).push(Button::new("F10 Quit").on_click(|c| c.quit()))),

@@ -12,10 +12,10 @@ impl App {
     pub fn theme(mut self, t: Theme) -> Self { self.theme = t; self }
     /// Open the window and run until it is closed.
     pub fn run(self, root: impl Widget + 'static) {
-        let el = EventLoop::new().expect("pixelqt: cannot create event loop");
+        let el = EventLoop::new().expect("pixelui: cannot create event loop");
         let mut state = State { app: self, root: Box::new(root), win: None, fonts: Fonts::load(), mouse: (0.0, 0.0),
             mods: Modifiers::default(), focus: 0, last_click: None };
-        el.run_app(&mut state).expect("pixelqt: event loop failed");
+        el.run_app(&mut state).expect("pixelui: event loop failed");
     }
 }
 
@@ -99,7 +99,7 @@ impl ApplicationHandler for State {
         if self.win.is_some() { return; }
         let attrs = Window::default_attributes().with_title(&self.app.title)
             .with_inner_size(winit::dpi::LogicalSize::new(self.app.size.0, self.app.size.1));
-        let win = Rc::new(el.create_window(attrs).expect("pixelqt: cannot open window"));
+        let win = Rc::new(el.create_window(attrs).expect("pixelui: cannot open window"));
         let ctx = softbuffer::Context::new(win.clone()).unwrap();
         let surface = softbuffer::Surface::new(&ctx, win.clone()).unwrap();
         self.win = Some((win, surface));

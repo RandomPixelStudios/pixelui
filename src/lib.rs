@@ -1,11 +1,11 @@
-//! pixelqt – a small, self-rendering GUI toolkit for Rust.
+//! pixelui – a small, self-rendering GUI toolkit for Rust.
 //!
 //! Windows come from `winit`, pixels are drawn with `tiny-skia` and presented with
 //! `softbuffer`, text is rasterised with `fontdue`. No C++ and no system toolkit.
 //!
 //! ```no_run
-//! use pixelqt::prelude::*;
-//! App::new("Hello").run(Column::new().push(Label::new("Hello, pixelqt!")));
+//! use pixelui::prelude::*;
+//! App::new("Hello").run(Column::new().push(Label::new("Hello, pixelui!")));
 //! ```
 
 pub mod app;
