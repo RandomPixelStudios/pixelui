@@ -1,6 +1,6 @@
 # pixelui
 
-A small, self-rendering GUI toolkit for Rust, made by RandomPixelStudios for
+A self-rendering, immediate-mode GUI toolkit for Rust, made by RandomPixelStudios for
 [PixelCommander](https://github.com/RandomPixelStudios/PixelCommander).
 
 No C++, no system toolkit: windows come from [winit](https://crates.io/crates/winit), pixels are drawn
@@ -10,38 +10,55 @@ with [tiny-skia](https://crates.io/crates/tiny-skia) and shown with
 
 > Early stage. The API will change.
 
-## Widgets so far
+## How it works
 
-| Widget | What it does |
+pixelui is **immediate mode**: every frame your `App::update` draws the whole UI into a `Ui`, and each
+widget call returns what happened (clicked, changed, …). Your own structs hold the state, with no callbacks
+and no `Rc<RefCell<…>>`. Layout works by cutting rectangles (`take_top`, `split_h`, `split_v`, …).
+pixelui redraws only when something changed, and a `Waker` lets background threads trigger a frame.
+
+## Widgets
+
+| | |
 |---|---|
-| `Label` | one line of text |
-| `Button` | click callback, hover and pressed states |
-| `TextInput` | single-line editing, cursor, submit on Enter |
-| `ListView` | scrollable list with a keyboard cursor, activate on Enter or double click |
-| `Row` / `Column` | layout: fixed-size children get their size hint, the rest share the space |
+| Text | `label`, `label_wrapped`, `link`, `tooltip` |
+| Buttons | `button`, `button_default`, `tool_button`, `checkbox`, `radio`, `dialog_buttons` |
+| Input | `text_edit` (selection, clipboard, password), `combo`, `combo_edit` (with history), `text_area` (multi-line editor with undo/redo, search and replace, line numbers, word wrap) |
+| Lists | `table` (virtual rows, resizable columns, sortable header, keyboard cursor), `list_box`, scroll bars |
+| Menus | `menu_bar`, popup and context menus with sub-menus, check items, keyboard navigation |
+| Containers | `modal` dialogs (stackable, movable), `tab_bar`, `splitter`, `group_box`, `progress` |
+| Windows | `ui.window(...)` opens more OS windows |
 
-Tab and Shift+Tab move the keyboard focus, and clicking a widget focuses it. Light and dark themes are included.
+Also included: an embedded DejaVu font with system fallbacks for CJK, light/dark/system themes, HiDPI,
+clipboard, file drag and drop into the window, and images.
 
 ## Example
 
 ```rust
-use pixelui::prelude::*;
+use pixelui::*;
+
+struct Hello { clicks: u32 }
+
+impl App for Hello {
+    fn update(&mut self, ui: &mut Ui) {
+        let row = ui.take_top(30.0);
+        if ui.button(row.cut_left(120.0).0, "Click me").clicked { self.clicks += 1; }
+        let row = ui.take_top(24.0);
+        ui.label(row, &format!("Clicked {} times", self.clicks));
+    }
+}
 
 fn main() {
-    App::new("Hello").size(400, 200).run(
-        Column::new()
-            .push(Label::new("Hello, pixelui!"))
-            .push(Button::new("Quit").on_click(|ctx| ctx.quit())),
-    );
+    pixelui::run(WindowSpec::new("Hello", 400.0, 200.0), Theme::system(), |_| Hello { clicks: 0 });
 }
 ```
 
 ```sh
-cargo run --example two_panels
+cargo run --example gallery
 ```
 
-Fonts are loaded from common system locations. Set `PIXELUI_FONT=/path/to/font.ttf` to choose one yourself.
+Set `PIXELUI_DEBUG=1` to log window events.
 
 ## License
 
-MIT
+MIT. The embedded DejaVu fonts are under their own free license, see `fonts/LICENSE-DejaVu`.

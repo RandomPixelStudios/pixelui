@@ -1,25 +1,42 @@
-//! pixelui – a small, self-rendering GUI toolkit for Rust.
+//! pixelui – a self-rendering, immediate-mode GUI toolkit for Rust.
 //!
-//! Windows come from `winit`, pixels are drawn with `tiny-skia` and presented with
-//! `softbuffer`, text is rasterised with `fontdue`. No C++ and no system toolkit.
+//! Windows come from `winit`, pixels are drawn with `tiny-skia` and shown with `softbuffer`, text is
+//! rendered with `fontdue` using the embedded DejaVu fonts. No C++, no system toolkit.
+//!
+//! Every frame your [`App::update`] draws the whole UI into a [`Ui`]; widgets return what happened
+//! (clicked, changed, …). Your own structs hold the state.
 //!
 //! ```no_run
-//! use pixelui::prelude::*;
-//! App::new("Hello").run(Column::new().push(Label::new("Hello, pixelui!")));
+//! use pixelui::*;
+//! struct Hello { n: u32 }
+//! impl App for Hello {
+//!     fn update(&mut self, ui: &mut Ui) {
+//!         let r = ui.take_top(30.0);
+//!         if ui.button(r.cut_left(120.0).0, "Click me").clicked { self.n += 1; }
+//!         let r = ui.take_top(24.0);
+//!         ui.label(r, &format!("Clicked {} times", self.n));
+//!     }
+//! }
+//! fn main() { pixelui::run(WindowSpec::new("Hello", 400.0, 200.0), Theme::system(), |_| Hello { n: 0 }); }
 //! ```
 
-pub mod app;
-pub mod event;
-pub mod painter;
-pub mod theme;
-pub mod widget;
-pub mod widgets;
+mod fonts;
+mod geom;
+mod image;
+mod input;
+mod platform;
+mod render;
+mod run;
+mod theme;
+mod ui;
+mod widgets;
 
-pub mod prelude {
-    pub use crate::app::App;
-    pub use crate::event::{Event, Key, Modifiers};
-    pub use crate::painter::{Painter, Rect};
-    pub use crate::theme::Theme;
-    pub use crate::widget::{Ctx, Size, Widget};
-    pub use crate::widgets::*;
-}
+pub use fonts::{char_at_x, elide, line_height, text_width, FontId};
+pub use geom::{Color, Len, Rect};
+pub use image::Image;
+pub use input::{Button, Input, Key, Mods, Shortcut};
+pub use platform::{clipboard, prefers_dark, set_clipboard};
+pub use run::{run, App, Waker};
+pub use theme::Theme;
+pub use ui::{layer, wrap_text, Cursor, Id, Response, Ui, WindowSpec};
+pub use widgets::*;
