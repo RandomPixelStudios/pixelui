@@ -63,7 +63,7 @@ impl Ui<'_> {
         self.fill(r, t.window);
         self.hline(r.x, r.right(), r.bottom() - 1.0, t.border);
         let n = labels.len().max(1);
-        let natural: Vec<f32> = labels.iter().map(|l| self.text_width(l) + if closable { 40.0 } else { 24.0 }).collect();
+        let natural: Vec<f32> = labels.iter().map(|l| crate::fonts::text_width(FontId::Bold, t.font_size, l) + if closable { 40.0 } else { 24.0 }).collect();
         let total: f32 = natural.iter().sum();
         let scale = if total > r.w { r.w / total } else { 1.0 };
         let mut x = r.x;

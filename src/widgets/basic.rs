@@ -111,7 +111,7 @@ impl Ui<'_> {
         if !title.is_empty() {
             let tw = self.text_width(title) + 8.0;
             self.fill(Rect::new(r.x + 8.0, r.y, tw, lh), t.window);
-            self.label_bold(Rect::new(r.x + 12.0, r.y, tw, lh), title);
+            self.label_bold(Rect::new(r.x + 12.0, r.y, tw + 4.0, lh), title);
         }
         Rect::new(r.x + 8.0, r.y + lh + 2.0, r.w - 16.0, r.h - lh - 8.0)
     }
