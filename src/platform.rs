@@ -4,9 +4,19 @@ use std::cell::RefCell;
 pub fn prefers_dark() -> bool {
     #[cfg(windows)]
     {
-        let out = std::process::Command::new("reg").args(["query",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "AppsUseLightTheme"]).output();
-        return out.map(|o| String::from_utf8_lossy(&o.stdout).contains("0x0")).unwrap_or(false);
+        // Read the registry directly: spawning reg.exe from a GUI app opens a console window.
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn RegGetValueW(hkey: isize, sub: *const u16, value: *const u16, flags: u32, ty: *mut u32, data: *mut u8, len: *mut u32) -> i32;
+        }
+        const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+        const RRF_RT_REG_DWORD: u32 = 0x10;
+        let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (sub, val) = (w(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w("AppsUseLightTheme"));
+        let mut data: u32 = 1;
+        let mut len: u32 = 4;
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, sub.as_ptr(), val.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut data as *mut u32 as *mut u8, &mut len) };
+        return r == 0 && data == 0;
     }
     #[cfg(not(windows))]
     {
