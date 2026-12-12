@@ -200,7 +200,18 @@ impl<A: App> Runner<A> {
             };
             crate::xdnd::start(own, paths);
         }
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        #[cfg(windows)]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let Some(win) = self.wins.get(&MAIN_WINDOW) else { return };
+            if let Ok(RawWindowHandle::Win32(h)) = win.window.window_handle().map(|h| h.as_raw()) {
+                crate::windnd::drag(h.hwnd.get(), &paths); // modal until dropped or cancelled
+                // the button was released inside the drag loop, so the window never saw it
+                if let Some(f) = self.sh.frames.get_mut(&MAIN_WINDOW) { f.input.down = [false; 3]; f.input.released.push(Button::Left); }
+                self.dirty = true;
+            }
+        }
+        #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
         let _ = paths;
     }
 
@@ -211,8 +222,8 @@ impl<A: App> Runner<A> {
         // a second pass so state changed by this frame's input is visible immediately
         if had_input || self.sh.repaint_at.is_some_and(|t| t <= Instant::now()) { self.frame(); }
         self.sync_windows(el);
-        if let Some(paths) = self.sh.file_drag.take() { self.start_file_drag(paths); }
         self.render_all();
+        if let Some(paths) = self.sh.file_drag.take() { self.start_file_drag(paths); }
         if self.sh.quit && !self.exiting { self.exiting = true; self.app.on_exit(); el.exit(); }
     }
 }

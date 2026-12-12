@@ -37,6 +37,8 @@ mod xdnd;
 mod wldnd;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod fileclip;
+#[cfg(windows)]
+mod windnd;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod xclip;
 pub use fonts::{char_at_x, elide, line_height, text_width, FontId};
