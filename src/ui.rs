@@ -92,6 +92,8 @@ pub(crate) struct Shared {
     pub repaint_at: Option<Instant>,
     pub quit: bool,
     pub title_changes: Vec<(u64, String)>,
+    /// Files to drag out of the window to other programs (see [`Ui::start_file_drag`]).
+    pub file_drag: Option<Vec<std::path::PathBuf>>,
 }
 
 pub const MAIN_WINDOW: u64 = 0;
@@ -306,6 +308,9 @@ impl<'a> Ui<'a> {
     }
     /// End the application.
     pub fn quit(&mut self) { self.s.quit = true; }
+    /// Start dragging files out of the window, to other programs (call while the left button is held).
+    /// Over this window nothing happens, so internal drag & drop keeps working. X11 only for now.
+    pub fn start_file_drag(&mut self, paths: Vec<std::path::PathBuf>) { if !paths.is_empty() { self.s.file_drag = Some(paths); } }
     pub fn set_cursor(&mut self, c: Cursor) { self.f().cursor = c; }
     /// The user clicked the close button of this window (main window: see [`crate::App::on_close`]).
     pub fn close_requested(&self) -> bool { self.fr().close_requested }

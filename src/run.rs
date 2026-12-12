@@ -33,10 +33,16 @@ fn event_loop() -> EventLoop<()> {
         use winit::platform::x11::EventLoopBuilderExtX11;
         let want_wayland = std::env::var("PIXELUI_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
         if !want_wayland && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
-            && let Ok(el) = EventLoop::builder().with_x11().build() { return el; }
+            && let Ok(el) = EventLoop::builder().with_x11().build() { BACKEND.with(|b| b.set("X11")); return el; }
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() { BACKEND.with(|b| b.set("Wayland")); } else { BACKEND.with(|b| b.set("X11")); }
     }
+    #[cfg(windows)] BACKEND.with(|b| b.set("Windows"));
     EventLoop::new().expect("pixelui: no event loop")
 }
+
+thread_local! { static BACKEND: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") }; }
+/// The display system the windows run on ("X11", "Wayland", "Windows", ...), known once [`run`] started.
+pub fn backend_name() -> &'static str { BACKEND.with(|b| b.get()) }
 
 /// Open the main window and run the app until it quits.
 pub fn run<A: App + 'static>(spec: WindowSpec, theme: Theme, make: impl FnOnce(Waker) -> A) {
@@ -47,7 +53,7 @@ pub fn run<A: App + 'static>(spec: WindowSpec, theme: Theme, make: impl FnOnce(W
     frames.insert(MAIN_WINDOW, Frame::new(spec.size));
     let mut st = Runner {
         app, main_spec: spec, wins: HashMap::new(), ids: HashMap::new(),
-        sh: Shared { frames, theme, declared: Vec::new(), repaint_at: Some(Instant::now()), quit: false, title_changes: Vec::new() },
+        sh: Shared { frames, theme, declared: Vec::new(), repaint_at: Some(Instant::now()), quit: false, title_changes: Vec::new(), file_drag: None },
         dirty: true, clicks: HashMap::new(), exiting: false,
     };
     el.run_app(&mut st).expect("pixelui: event loop failed");
@@ -179,6 +185,22 @@ impl<A: App> Runner<A> {
         }
     }
 
+    fn start_file_drag(&mut self, paths: Vec<std::path::PathBuf>) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let Some(win) = self.wins.get(&MAIN_WINDOW) else { return };
+            let own = match win.window.window_handle().map(|h| h.as_raw()) {
+                Ok(RawWindowHandle::Xlib(h)) => h.window as u32,
+                Ok(RawWindowHandle::Xcb(h)) => h.window.get(),
+                _ => return, // Wayland: not supported yet
+            };
+            crate::xdnd::start(own, paths);
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let _ = paths;
+    }
+
     fn run_frames(&mut self, el: &ActiveEventLoop) {
         let had_input = self.sh.frames.values().any(|f| !f.input.keys.is_empty() || !f.input.pressed.is_empty()
             || !f.input.released.is_empty() || !f.input.text.is_empty() || f.close_requested || !f.input.dropped.is_empty());
@@ -186,6 +208,7 @@ impl<A: App> Runner<A> {
         // a second pass so state changed by this frame's input is visible immediately
         if had_input || self.sh.repaint_at.is_some_and(|t| t <= Instant::now()) { self.frame(); }
         self.sync_windows(el);
+        if let Some(paths) = self.sh.file_drag.take() { self.start_file_drag(paths); }
         self.render_all();
         if self.sh.quit && !self.exiting { self.exiting = true; self.app.on_exit(); el.exit(); }
     }
