@@ -57,3 +57,13 @@ fn with_clip<R>(f: impl FnOnce(&mut arboard::Clipboard) -> R) -> Option<R> {
 pub fn set_clipboard(text: &str) { with_clip(|c| { let _ = c.set_text(text.to_string()); }); }
 /// Read text from the clipboard.
 pub fn clipboard() -> Option<String> { with_clip(|c| c.get_text().ok()).flatten() }
+
+/// Put a list of files on the clipboard the way file managers do (text/uri-list on Linux, CF_HDROP on Windows).
+/// Returns false if the platform clipboard refused it.
+pub fn set_clipboard_files(paths: &[std::path::PathBuf]) -> bool {
+    with_clip(|c| c.set().file_list(paths).is_ok()).unwrap_or(false)
+}
+/// Read a list of files copied in a file manager (or by [`set_clipboard_files`]). Empty if there is none.
+pub fn clipboard_files() -> Vec<std::path::PathBuf> {
+    with_clip(|c| c.get().file_list().ok()).flatten().unwrap_or_default()
+}

@@ -24,9 +24,23 @@ impl Waker {
     pub fn dummy() -> Self { Waker(None) }
 }
 
+/// On Linux, prefer X11 (XWayland under Wayland) when it is available: winit has no drag & drop
+/// support on Wayland, so files dropped from other programs would never arrive.
+/// `PIXELUI_BACKEND=wayland` keeps the native Wayland backend.
+fn event_loop() -> EventLoop<()> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        let want_wayland = std::env::var("PIXELUI_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
+        if !want_wayland && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+            && let Ok(el) = EventLoop::builder().with_x11().build() { return el; }
+    }
+    EventLoop::new().expect("pixelui: no event loop")
+}
+
 /// Open the main window and run the app until it quits.
 pub fn run<A: App + 'static>(spec: WindowSpec, theme: Theme, make: impl FnOnce(Waker) -> A) {
-    let el = EventLoop::new().expect("pixelui: no event loop");
+    let el = event_loop();
     let waker = Waker(Some(el.create_proxy()));
     let app = make(waker);
     let mut frames = HashMap::new();

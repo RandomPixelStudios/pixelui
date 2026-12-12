@@ -5,7 +5,9 @@ use crate::{fonts::FontId, geom::{Color, Rect}, input::{Key, Mods}, ui::{layer, 
 struct DialogState { offset: (f32, f32), grab: (f32, f32) }
 
 #[derive(Default, Debug, Clone, Copy)]
-pub struct TabResponse { pub clicked: Option<usize>, pub double_clicked: Option<usize>, pub middle_clicked: Option<usize>, pub right_clicked: Option<usize>, pub close_clicked: Option<usize>, pub empty_double_clicked: bool }
+pub struct TabResponse { pub clicked: Option<usize>, pub double_clicked: Option<usize>, pub middle_clicked: Option<usize>, pub right_clicked: Option<usize>, pub close_clicked: Option<usize>, pub empty_double_clicked: bool,
+    /// A tab was dragged to a new place: (from, to), indices as after removing `from` and inserting at `to`.
+    pub moved: Option<(usize, usize)> }
 
 impl Ui<'_> {
     /// Modal dialog centred in the window. Blocks everything below it. `f` draws the contents and its
@@ -67,10 +69,16 @@ impl Ui<'_> {
         let total: f32 = natural.iter().sum();
         let scale = if total > r.w { r.w / total } else { 1.0 };
         let mut x = r.x;
+        #[derive(Default)] struct TabDrag(Option<usize>);
+        let mut rects: Vec<Rect> = Vec::with_capacity(labels.len());
+        let mut dragging = None;
+        let mut held_any = false;
         for (i, l) in labels.iter().enumerate() {
             let w = (natural[i] * scale).max(30.0);
             let tr = Rect::new(x, r.y + 2.0, w - 2.0, r.h - 2.0);
+            rects.push(tr);
             let resp = self.interact(tr, id.with(("tab", i)));
+            if resp.held { held_any = true; if resp.dragging && labels.len() > 1 { dragging = Some(i); } }
             let act = i == active;
             let bg = if act { t.base } else if resp.hovered { t.button.mix(t.light, 0.5) } else { t.button };
             self.fill_rounded(tr, bg, 3.0);
@@ -94,6 +102,25 @@ impl Ui<'_> {
             if resp.right_clicked { out.right_clicked = Some(i); }
             x += w;
         }
+        // drag & drop to reorder tabs
+        let target = |mx: f32, from: usize| -> usize {
+            let slot = rects.iter().filter(|q| q.x + q.w / 2.0 < mx).count();
+            if slot > from { slot - 1 } else { slot }
+        };
+        let drag_id = id.with("drag");
+        if let Some(i) = dragging {
+            self.state::<TabDrag>(drag_id).0 = Some(i);
+            self.set_cursor(Cursor::Move);
+            if let Some((mx, _)) = self.mouse() {
+                let slot = rects.iter().filter(|q| q.x + q.w / 2.0 < mx).count();
+                let lx = rects.get(slot).map(|q| q.x - 1.0).unwrap_or_else(|| rects.last().map(|q| q.right() + 1.0).unwrap_or(r.x));
+                self.fill(Rect::new(lx - 1.0, r.y + 2.0, 3.0, r.h - 4.0), t.highlight);
+            }
+        } else if !held_any && let Some(from) = self.state::<TabDrag>(drag_id).0.take()
+            && let Some((mx, _)) = self.mouse() {
+                let to = target(mx, from).min(labels.len().saturating_sub(1));
+                if to != from { out.moved = Some((from, to)); }
+            }
         let rest = Rect::new(x, r.y, (r.right() - x).max(0.0), r.h);
         let e = self.interact(rest, id.with("empty"));
         if e.double_clicked { out.empty_double_clicked = true; }

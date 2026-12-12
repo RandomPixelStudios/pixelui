@@ -35,7 +35,7 @@ pub use fonts::{char_at_x, elide, line_height, text_width, FontId};
 pub use geom::{Color, Len, Rect};
 pub use image::Image;
 pub use input::{Button, Input, Key, Mods, Shortcut};
-pub use platform::{clipboard, prefers_dark, set_clipboard};
+pub use platform::{clipboard, clipboard_files, prefers_dark, set_clipboard, set_clipboard_files};
 pub use run::{run, App, Waker};
 pub use theme::Theme;
 pub use ui::{layer, wrap_text, Cursor, Id, Response, Ui, WindowSpec};

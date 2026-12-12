@@ -9,7 +9,7 @@ keywords = ["gui", "toolkit", "widgets"]
 categories = ["gui"]
 
 [dependencies]
-arboard = "3.7.0"
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 fontdue = "0.9.5"
 softbuffer = "0.4.8"
 tiny-skia = "0.12.0"
