@@ -55,6 +55,10 @@ fn with_clip<R>(f: impl FnOnce(&mut arboard::Clipboard) -> R) -> Option<R> {
 
 /// Put text on the clipboard.
 pub fn set_clipboard(text: &str) { with_clip(|c| { let _ = c.set_text(text.to_string()); }); }
+/// Put an RGBA image on the clipboard. False if that failed.
+pub fn set_clipboard_image(w: u32, h: u32, rgba: &[u8]) -> bool {
+    with_clip(|c| c.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Borrowed(rgba) }).is_ok()).unwrap_or(false)
+}
 /// Read text from the clipboard.
 pub fn clipboard() -> Option<String> { with_clip(|c| c.get_text().ok()).flatten() }
 
