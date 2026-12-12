@@ -35,11 +35,15 @@ mod widgets;
 mod xdnd;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wldnd;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod fileclip;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod xclip;
 pub use fonts::{char_at_x, elide, line_height, text_width, FontId};
 pub use geom::{Color, Len, Rect};
 pub use image::Image;
 pub use input::{Button, Input, Key, Mods, Shortcut};
-pub use platform::{clipboard, clipboard_files, prefers_dark, set_clipboard, set_clipboard_files};
+pub use platform::{clipboard, clipboard_files, clipboard_files_cut, prefers_dark, set_clipboard, set_clipboard_files, set_clipboard_files_cut};
 pub use run::{backend_name, run, App, Waker};
 pub use theme::Theme;
 pub use ui::{layer, wrap_text, Cursor, Id, Response, Ui, WindowSpec};

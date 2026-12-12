@@ -58,12 +58,81 @@ pub fn set_clipboard(text: &str) { with_clip(|c| { let _ = c.set_text(text.to_st
 /// Read text from the clipboard.
 pub fn clipboard() -> Option<String> { with_clip(|c| c.get_text().ok()).flatten() }
 
-/// Put a list of files on the clipboard the way file managers do (text/uri-list on Linux, CF_HDROP on Windows).
-/// Returns false if the platform clipboard refused it.
-pub fn set_clipboard_files(paths: &[std::path::PathBuf]) -> bool {
-    with_clip(|c| c.set().file_list(paths).is_ok()).unwrap_or(false)
+/// Put a list of files on the clipboard the way file managers do, copied or `cut`, so they can be pasted
+/// in Dolphin, Nautilus, Thunar, Explorer…: text/uri-list plus the cut markers of GNOME and KDE on Linux,
+/// CF_HDROP plus "Preferred DropEffect" on Windows. Returns false if the clipboard refused it.
+pub fn set_clipboard_files_cut(paths: &[std::path::PathBuf], cut: bool) -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(h) = crate::wldnd::handle() && h.set_clipboard(paths.to_vec(), cut) { return true; }
+        if crate::wldnd::handle().is_none() && crate::xclip::set(paths.to_vec(), cut) { return true; }
+    }
+    let ok = with_clip(|c| c.set().file_list(paths).is_ok()).unwrap_or(false);
+    #[cfg(windows)]
+    if ok { win_drop_effect::set(if cut { 2 } else { 1 }); }
+    ok
 }
-/// Read a list of files copied in a file manager (or by [`set_clipboard_files`]). Empty if there is none.
-pub fn clipboard_files() -> Vec<std::path::PathBuf> {
-    with_clip(|c| c.get().file_list().ok()).flatten().unwrap_or_default()
+/// Put a list of copied files on the clipboard (see [`set_clipboard_files_cut`]).
+pub fn set_clipboard_files(paths: &[std::path::PathBuf]) -> bool { set_clipboard_files_cut(paths, false) }
+
+/// Files on the clipboard and whether they were cut, as other file managers put them there. None if there are none.
+pub fn clipboard_files_cut() -> Option<(Vec<std::path::PathBuf>, bool)> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(h) = crate::wldnd::handle() { if let Some(r) = h.clipboard() { return Some(r); } }
+        else if let Some(r) = crate::xclip::get() { return Some(r); }
+    }
+    let files = with_clip(|c| c.get().file_list().ok()).flatten().unwrap_or_default();
+    if files.is_empty() { return None; }
+    #[cfg(windows)]
+    let cut = win_drop_effect::get() == Some(2);
+    #[cfg(not(windows))]
+    let cut = false;
+    Some((files, cut))
+}
+/// Files on the clipboard (see [`clipboard_files_cut`]). Empty if there are none.
+pub fn clipboard_files() -> Vec<std::path::PathBuf> { clipboard_files_cut().map(|r| r.0).unwrap_or_default() }
+
+/// Explorer's "Preferred DropEffect" clipboard format: 1 = copy, 2 = move (cut).
+#[cfg(windows)]
+mod win_drop_effect {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(hwnd: isize) -> i32;
+        fn CloseClipboard() -> i32;
+        fn RegisterClipboardFormatW(name: *const u16) -> u32;
+        fn SetClipboardData(fmt: u32, h: isize) -> isize;
+        fn GetClipboardData(fmt: u32) -> isize;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
+        fn GlobalLock(h: isize) -> *mut u8;
+        fn GlobalUnlock(h: isize) -> i32;
+        fn GlobalFree(h: isize) -> isize;
+        fn Sleep(ms: u32);
+    }
+    fn format() -> u32 { let n: Vec<u16> = "Preferred DropEffect".encode_utf16().chain(Some(0)).collect(); unsafe { RegisterClipboardFormatW(n.as_ptr()) } }
+    fn open() -> bool { for _ in 0..10 { if unsafe { OpenClipboard(0) } != 0 { return true; } unsafe { Sleep(20) }; } false }
+    pub fn set(effect: u32) {
+        if !open() { return; }
+        unsafe {
+            let h = GlobalAlloc(0x0002, 4); // GMEM_MOVEABLE
+            if h != 0 {
+                let p = GlobalLock(h);
+                if !p.is_null() { (p as *mut u32).write_unaligned(effect); GlobalUnlock(h); }
+                if SetClipboardData(format(), h) == 0 { GlobalFree(h); }
+            }
+            CloseClipboard();
+        }
+    }
+    pub fn get() -> Option<u32> {
+        if !open() { return None; }
+        unsafe {
+            let h = GetClipboardData(format());
+            let r = if h != 0 { let p = GlobalLock(h); let v = (!p.is_null()).then(|| (p as *const u32).read_unaligned()); GlobalUnlock(h); v } else { None };
+            CloseClipboard();
+            r
+        }
+    }
 }

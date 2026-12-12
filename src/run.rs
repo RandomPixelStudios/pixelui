@@ -55,8 +55,6 @@ pub fn run<A: App + 'static>(spec: WindowSpec, theme: Theme, make: impl FnOnce(W
         app, main_spec: spec, wins: HashMap::new(), ids: HashMap::new(),
         sh: Shared { frames, theme, declared: Vec::new(), repaint_at: Some(Instant::now()), quit: false, title_changes: Vec::new(), file_drag: None },
         dirty: true, clicks: HashMap::new(), exiting: false, proxy: el.create_proxy(),
-        #[cfg(all(unix, not(target_os = "macos")))]
-        wl_dnd: None,
     };
     el.run_app(&mut st).expect("pixelui: event loop failed");
 }
@@ -67,9 +65,8 @@ struct Win { window: Rc<Window>, surface: Surface, size: (u32, u32), cursor: Cur
 struct Runner<A: App> {
     app: A, main_spec: WindowSpec, wins: HashMap<u64, Win>, ids: HashMap<WindowId, u64>, sh: Shared,
     dirty: bool, clicks: HashMap<u64, (Instant, f32, f32)>, exiting: bool,
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     proxy: EventLoopProxy<()>,
-    #[cfg(all(unix, not(target_os = "macos")))]
-    wl_dnd: Option<crate::wldnd::Handle>,
 }
 
 fn make_window(el: &ActiveEventLoop, spec: &WindowSpec) -> Win {
@@ -199,7 +196,7 @@ impl<A: App> Runner<A> {
             let own = match win.window.window_handle().map(|h| h.as_raw()) {
                 Ok(RawWindowHandle::Xlib(h)) => h.window as u32,
                 Ok(RawWindowHandle::Xcb(h)) => h.window.get(),
-                _ => { if let Some(h) = &self.wl_dnd { h.start_drag(paths); } return; }
+                _ => { if let Some(h) = crate::wldnd::handle() { h.start_drag(paths); } return; }
             };
             crate::xdnd::start(own, paths);
         }
@@ -234,7 +231,7 @@ impl<A: App> ApplicationHandler for Runner<A> {
                 let proxy = self.proxy.clone();
                 let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || { let _ = proxy.send_event(()); });
                 // SAFETY: winit's display and the main window's surface live as long as the event loop
-                self.wl_dnd = unsafe { crate::wldnd::Handle::new(d.display.as_ptr(), s.surface.as_ptr(), wake) };
+                unsafe { crate::wldnd::Handle::init(d.display.as_ptr(), s.surface.as_ptr(), wake) };
             }
         }
         self.ids.insert(w.window.id(), MAIN_WINDOW);
@@ -249,7 +246,7 @@ impl<A: App> ApplicationHandler for Runner<A> {
     fn user_event(&mut self, _el: &ActiveEventLoop, _e: ()) {
         self.dirty = true;
         #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(h) = &self.wl_dnd {
+        if let Some(h) = crate::wldnd::handle() {
             let msgs = std::mem::take(&mut *h.msgs.lock().unwrap());
             if let Some(f) = self.sh.frames.get_mut(&MAIN_WINDOW) {
                 for m in msgs {
