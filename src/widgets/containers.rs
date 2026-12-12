@@ -7,7 +7,9 @@ struct DialogState { offset: (f32, f32), grab: (f32, f32) }
 #[derive(Default, Debug, Clone, Copy)]
 pub struct TabResponse { pub clicked: Option<usize>, pub double_clicked: Option<usize>, pub middle_clicked: Option<usize>, pub right_clicked: Option<usize>, pub close_clicked: Option<usize>, pub empty_double_clicked: bool,
     /// A tab was dragged to a new place: (from, to), indices as after removing `from` and inserting at `to`.
-    pub moved: Option<(usize, usize)> }
+    pub moved: Option<(usize, usize)>,
+    /// Tab under the mouse pointer (also while something is dragged over it).
+    pub hovered: Option<usize> }
 
 impl Ui<'_> {
     /// Modal dialog centred in the window. Blocks everything below it. `f` draws the contents and its
@@ -77,6 +79,7 @@ impl Ui<'_> {
             let w = (natural[i] * scale).max(30.0);
             let tr = Rect::new(x, r.y + 2.0, w - 2.0, r.h - 2.0);
             rects.push(tr);
+            if self.mouse().is_some_and(|(mx, my)| tr.contains(mx, my)) { out.hovered = Some(i); }
             let resp = self.interact(tr, id.with(("tab", i)));
             if resp.held { held_any = true; if resp.dragging && labels.len() > 1 { dragging = Some(i); } }
             let act = i == active;
