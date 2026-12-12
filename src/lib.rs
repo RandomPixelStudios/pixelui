@@ -33,6 +33,8 @@ mod widgets;
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod xdnd;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod wldnd;
 pub use fonts::{char_at_x, elide, line_height, text_width, FontId};
 pub use geom::{Color, Len, Rect};
 pub use image::Image;

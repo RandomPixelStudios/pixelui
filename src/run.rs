@@ -24,15 +24,15 @@ impl Waker {
     pub fn dummy() -> Self { Waker(None) }
 }
 
-/// On Linux, prefer X11 (XWayland under Wayland) when it is available: winit has no drag & drop
-/// support on Wayland, so files dropped from other programs would never arrive.
-/// `PIXELUI_BACKEND=wayland` keeps the native Wayland backend.
+/// On Linux the native backend is used (Wayland if available); drag & drop of files works on both,
+/// see `wldnd` and `xdnd`. `PIXELUI_BACKEND=x11` forces X11 (XWayland).
 fn event_loop() -> EventLoop<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         use winit::platform::x11::EventLoopBuilderExtX11;
-        let want_wayland = std::env::var("PIXELUI_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
-        if !want_wayland && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+        let want_x11 = std::env::var("PIXELUI_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("x11"))
+            || std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty());
+        if want_x11 && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
             && let Ok(el) = EventLoop::builder().with_x11().build() { BACKEND.with(|b| b.set("X11")); return el; }
         if std::env::var_os("WAYLAND_DISPLAY").is_some() { BACKEND.with(|b| b.set("Wayland")); } else { BACKEND.with(|b| b.set("X11")); }
     }
@@ -54,7 +54,9 @@ pub fn run<A: App + 'static>(spec: WindowSpec, theme: Theme, make: impl FnOnce(W
     let mut st = Runner {
         app, main_spec: spec, wins: HashMap::new(), ids: HashMap::new(),
         sh: Shared { frames, theme, declared: Vec::new(), repaint_at: Some(Instant::now()), quit: false, title_changes: Vec::new(), file_drag: None },
-        dirty: true, clicks: HashMap::new(), exiting: false,
+        dirty: true, clicks: HashMap::new(), exiting: false, proxy: el.create_proxy(),
+        #[cfg(all(unix, not(target_os = "macos")))]
+        wl_dnd: None,
     };
     el.run_app(&mut st).expect("pixelui: event loop failed");
 }
@@ -65,6 +67,9 @@ struct Win { window: Rc<Window>, surface: Surface, size: (u32, u32), cursor: Cur
 struct Runner<A: App> {
     app: A, main_spec: WindowSpec, wins: HashMap<u64, Win>, ids: HashMap<WindowId, u64>, sh: Shared,
     dirty: bool, clicks: HashMap<u64, (Instant, f32, f32)>, exiting: bool,
+    proxy: EventLoopProxy<()>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    wl_dnd: Option<crate::wldnd::Handle>,
 }
 
 fn make_window(el: &ActiveEventLoop, spec: &WindowSpec) -> Win {
@@ -193,7 +198,7 @@ impl<A: App> Runner<A> {
             let own = match win.window.window_handle().map(|h| h.as_raw()) {
                 Ok(RawWindowHandle::Xlib(h)) => h.window as u32,
                 Ok(RawWindowHandle::Xcb(h)) => h.window.get(),
-                _ => return, // Wayland: not supported yet
+                _ => { if let Some(h) = &self.wl_dnd { h.start_drag(paths); } return; }
             };
             crate::xdnd::start(own, paths);
         }
@@ -220,6 +225,17 @@ impl<A: App> ApplicationHandler for Runner<A> {
         let w = make_window(el, &self.main_spec);
         let sz = w.window.inner_size(); let sc = w.window.scale_factor() as f32;
         self.sh.frames.get_mut(&MAIN_WINDOW).unwrap().size = (sz.width as f32 / sc, sz.height as f32 / sc);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+            if let (Ok(RawDisplayHandle::Wayland(d)), Ok(RawWindowHandle::Wayland(s))) =
+                (w.window.display_handle().map(|h| h.as_raw()), w.window.window_handle().map(|h| h.as_raw())) {
+                let proxy = self.proxy.clone();
+                let wake: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || { let _ = proxy.send_event(()); });
+                // SAFETY: winit's display and the main window's surface live as long as the event loop
+                self.wl_dnd = unsafe { crate::wldnd::Handle::new(d.display.as_ptr(), s.surface.as_ptr(), wake) };
+            }
+        }
         self.ids.insert(w.window.id(), MAIN_WINDOW);
         self.wins.insert(MAIN_WINDOW, w);
         self.dirty = true;
@@ -229,7 +245,21 @@ impl<A: App> ApplicationHandler for Runner<A> {
         if matches!(cause, StartCause::ResumeTimeReached { .. }) { self.dirty = true; }
     }
 
-    fn user_event(&mut self, _el: &ActiveEventLoop, _e: ()) { self.dirty = true; }
+    fn user_event(&mut self, _el: &ActiveEventLoop, _e: ()) {
+        self.dirty = true;
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(h) = &self.wl_dnd {
+            let msgs = std::mem::take(&mut *h.msgs.lock().unwrap());
+            if let Some(f) = self.sh.frames.get_mut(&MAIN_WINDOW) {
+                for m in msgs {
+                    match m {
+                        crate::wldnd::Msg::Dropped(files, pos) => { f.input.mouse = Some(pos); f.input.dropped.extend(files); }
+                        crate::wldnd::Msg::DragEnded => { f.input.down = [false; 3]; }
+                    }
+                }
+            }
+        }
+    }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.dirty { self.dirty = false; self.run_frames(el); }

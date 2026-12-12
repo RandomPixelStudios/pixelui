@@ -1291,6 +1291,7 @@ dependencies = [
  "fontdue",
  "softbuffer",
  "tiny-skia 0.12.0",
+ "wayland-client",
  "winit",
  "x11rb",
 ]
