@@ -40,13 +40,15 @@ pub struct Response {
 
 /// Settings for a window declared with [`Ui::window`].
 #[derive(Clone, Debug, PartialEq)]
-pub struct WindowSpec { pub title: String, pub size: (f32, f32), pub min_size: (f32, f32), pub resizable: bool, pub maximized: bool, pub icon: Option<(u32, u32, Vec<u8>)> }
+pub struct WindowSpec { pub title: String, pub size: (f32, f32), pub min_size: (f32, f32), pub resizable: bool, pub maximized: bool, pub icon: Option<(u32, u32, Vec<u8>)>, pub app_id: String }
 
 impl WindowSpec {
     pub fn new(title: impl Into<String>, w: f32, h: f32) -> Self {
-        Self { title: title.into(), size: (w, h), min_size: (200.0, 120.0), resizable: true, maximized: false, icon: None }
+        Self { title: title.into(), size: (w, h), min_size: (200.0, 120.0), resizable: true, maximized: false, icon: None, app_id: "pixelui".into() }
     }
     pub fn maximized(mut self, m: bool) -> Self { self.maximized = m; self }
+    /// Wayland app_id / X11 WM_CLASS; must match the .desktop file name so the desktop shows its icon.
+    pub fn app_id(mut self, id: impl Into<String>) -> Self { self.app_id = id.into(); self }
     pub fn icon(mut self, w: u32, h: u32, rgba: Vec<u8>) -> Self { self.icon = Some((w, h, rgba)); self }
 }
 

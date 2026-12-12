@@ -84,7 +84,7 @@ impl Ui<'_> {
         if opts.focused && opts.keyboard && rows > 0 {
             let before = st.cursor;
             for (i, key, m) in self.pending_keys() {
-                if m.ctrl || m.alt { continue; }
+                if m.ctrl || m.alt || m.shift { continue; }
                 let n = rows;
                 let new = match key {
                     Key::Up => Some(st.cursor.saturating_sub(1)), Key::Down => Some((st.cursor + 1).min(n - 1)),

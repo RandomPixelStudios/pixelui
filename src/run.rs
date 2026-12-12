@@ -76,7 +76,11 @@ fn make_window(el: &ActiveEventLoop, spec: &WindowSpec) -> Win {
         .with_resizable(spec.resizable).with_maximized(spec.maximized);
     if let Some((w, h, rgba)) = &spec.icon { attrs = attrs.with_window_icon(Icon::from_rgba(rgba.clone(), *w, *h).ok()); }
     #[cfg(all(unix, not(target_os = "macos")))]
-    { use winit::platform::wayland::WindowAttributesExtWayland; attrs = attrs.with_name("pixelui", ""); }
+    {
+        use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
+        attrs = WindowAttributesExtWayland::with_name(attrs, &spec.app_id, "");
+        attrs = WindowAttributesExtX11::with_name(attrs, &spec.app_id, &spec.app_id);
+    }
     let window = Rc::new(el.create_window(attrs).expect("pixelui: cannot open window"));
     let ctx = softbuffer::Context::new(window.clone()).expect("pixelui: softbuffer");
     let surface = softbuffer::Surface::new(&ctx, window.clone()).expect("pixelui: surface");
