@@ -137,6 +137,7 @@ impl<A: App> Runner<A> {
             f.mem.key_layer_prev = f.mem.key_layer;
             f.mem.focus_order_prev = std::mem::take(&mut f.mem.focus_order);
             if f.input.is_released(Button::Left) && f.mem.active.is_some() { f.mem.active = None; }
+            if f.input.mouse_after.is_some() { self.sh.repaint_at = Some(Instant::now()); }
             f.input.clear_frame();
             f.close_requested = false;
         }
@@ -291,7 +292,10 @@ impl<A: App> ApplicationHandler for Runner<A> {
                 let s = m.state();
                 f.input.mods = Mods { shift: s.shift_key(), ctrl: s.control_key(), alt: s.alt_key(), logo: s.super_key() };
             }
-            WindowEvent::CursorMoved { position, .. } => { f.input.mouse = Some((position.x as f32 / scale, position.y as f32 / scale)); }
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = (position.x as f32 / scale, position.y as f32 / scale);
+                if f.input.pressed.is_empty() && f.input.released.is_empty() { f.input.mouse = Some(p); } else { f.input.mouse_after = Some(p); }
+            }
             WindowEvent::CursorLeft { .. } => { if !f.input.down.iter().any(|d| *d) { f.input.mouse = None; } }
             WindowEvent::MouseInput { state, button, .. } => {
                 let b = match button { MouseButton::Left => Button::Left, MouseButton::Right => Button::Right, MouseButton::Middle => Button::Middle, _ => return };

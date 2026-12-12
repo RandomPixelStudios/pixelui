@@ -100,11 +100,15 @@ pub struct Input {
     pub dropped: Vec<PathBuf>,
     pub hovered_files: bool,
     pub focused: bool,
+    /// Pointer moves that arrived after a button press/release in the same batch: applied next frame,
+    /// so the press is handled where it happened, not where the pointer went afterwards.
+    pub(crate) mouse_after: Option<(f32, f32)>,
 }
 
 impl Input {
     pub(crate) fn clear_frame(&mut self) {
         self.pressed.clear(); self.released.clear(); self.wheel = (0.0, 0.0); self.keys.clear(); self.text.clear(); self.dropped.clear();
+        if let Some(m) = self.mouse_after.take() { self.mouse = Some(m); }
     }
     pub fn is_pressed(&self, b: Button) -> bool { self.pressed.iter().any(|p| p.0 == b) }
     pub fn is_double(&self) -> bool { self.pressed.iter().any(|p| p.0 == Button::Left && p.1) }
