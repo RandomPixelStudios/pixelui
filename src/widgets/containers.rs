@@ -9,7 +9,9 @@ pub struct TabResponse { pub clicked: Option<usize>, pub double_clicked: Option<
     /// A tab was dragged to a new place: (from, to), indices as after removing `from` and inserting at `to`.
     pub moved: Option<(usize, usize)>,
     /// Tab under the mouse pointer (also while something is dragged over it).
-    pub hovered: Option<usize> }
+    pub hovered: Option<usize>,
+    /// A tab was dragged out of the bar and released at this window position: (tab, x, y).
+    pub dropped_out: Option<(usize, f32, f32)> }
 
 impl Ui<'_> {
     /// Modal dialog centred in the window. Blocks everything below it. `f` draws the contents and its
@@ -114,15 +116,18 @@ impl Ui<'_> {
         if let Some(i) = dragging {
             self.state::<TabDrag>(drag_id).0 = Some(i);
             self.set_cursor(Cursor::Move);
-            if let Some((mx, _)) = self.mouse() {
+            if let Some((mx, my)) = self.mouse() && r.contains(mx, my) {
                 let slot = rects.iter().filter(|q| q.x + q.w / 2.0 < mx).count();
                 let lx = rects.get(slot).map(|q| q.x - 1.0).unwrap_or_else(|| rects.last().map(|q| q.right() + 1.0).unwrap_or(r.x));
                 self.fill(Rect::new(lx - 1.0, r.y + 2.0, 3.0, r.h - 4.0), t.highlight);
             }
         } else if !held_any && let Some(from) = self.state::<TabDrag>(drag_id).0.take()
-            && let Some((mx, _)) = self.mouse() {
-                let to = target(mx, from).min(labels.len().saturating_sub(1));
-                if to != from { out.moved = Some((from, to)); }
+            && let Some((mx, my)) = self.mouse() {
+                if !r.contains(mx, my) { out.dropped_out = Some((from, mx, my)); }
+                else {
+                    let to = target(mx, from).min(labels.len().saturating_sub(1));
+                    if to != from { out.moved = Some((from, to)); }
+                }
             }
         let rest = Rect::new(x, r.y, (r.right() - x).max(0.0), r.h);
         let e = self.interact(rest, id.with("empty"));
