@@ -326,13 +326,15 @@ impl<'a> Ui<'a> {
         let k = Id::new(("pixelui-window", Id::new(key).0)).0;
         self.s.declared.push((k, spec.clone()));
         let fr = self.s.frames.entry(k).or_insert_with(|| { let mut fr = Frame::new(spec.size); fr.title = spec.title.clone(); fr });
-        if fr.close_requested { fr.close_requested = false; return false; }
+        // the close request stays visible to the content (ui.close_requested()) for this frame,
+        // so it can veto it (e.g. ask to save); it is cleared afterwards
         let size = fr.size;
         let full = Rect::new(0.0, 0.0, size.0, size.1);
         let mut ui = Ui { s: &mut *self.s, win: k, rect: full, clip: full, layer: layer::BASE, enabled: true };
         let bg = ui.theme().window; ui.fill(full, bg);
         f(&mut ui);
         ui.draw_toasts();
+        if let Some(fr) = self.s.frames.get_mut(&k) { fr.close_requested = false; }
         true
     }
 }

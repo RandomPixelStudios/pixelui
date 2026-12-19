@@ -36,20 +36,31 @@ fn rounded(r: Rect, rad: f32) -> Option<tiny_skia::Path> {
     pb.finish()
 }
 
-/// Render items (logical coordinates) into `pix` scaled by `scale`.
-pub(crate) fn render(pix: &mut Pixmap, items: &[Item], scale: f32) {
-    let (pw, ph) = (pix.width() as i32, pix.height() as i32);
-    let ts = Transform::from_scale(scale, scale);
-    for it in items {
-        let clip = Rect::new(it.clip.x * scale, it.clip.y * scale, it.clip.w * scale, it.clip.h * scale)
-            .intersect(&Rect::new(0.0, 0.0, pw as f32, ph as f32));
-        if clip.is_empty() { continue; }
-        let mask = || {
+/// The full-window clip mask for `clip`, built once per distinct clip rect and reused by the following items.
+fn clip_mask(cache: &mut Option<([i32; 4], Option<tiny_skia::Mask>)>, key: [i32; 4], pw: i32, ph: i32, clip: Rect) -> Option<&tiny_skia::Mask> {
+    if !cache.as_ref().is_some_and(|(k, _)| *k == key) {
+        let m = (|| {
             let mut m = tiny_skia::Mask::new(pw as u32, ph as u32)?;
             m.fill_path(&PathBuilder::from_rect(tiny_skia::Rect::from_xywh(clip.x.floor(), clip.y.floor(), clip.w.ceil(), clip.h.ceil())?),
                 FillRule::Winding, false, Transform::identity());
             Some(m)
-        };
+        })();
+        *cache = Some((key, m));
+    }
+    cache.as_ref().and_then(|(_, m)| m.as_ref())
+}
+
+/// Render items (logical coordinates) into `pix` scaled by `scale`.
+pub(crate) fn render(pix: &mut Pixmap, items: &[Item], scale: f32) {
+    let (pw, ph) = (pix.width() as i32, pix.height() as i32);
+    let ts = Transform::from_scale(scale, scale);
+    let mut mask_cache: Option<([i32; 4], Option<tiny_skia::Mask>)> = None;
+    for it in items {
+        let clip = Rect::new(it.clip.x * scale, it.clip.y * scale, it.clip.w * scale, it.clip.h * scale)
+            .intersect(&Rect::new(0.0, 0.0, pw as f32, ph as f32));
+        if clip.is_empty() { continue; }
+        // the full-window clip mask is built once per distinct clip rect, not per item
+        let key = [clip.x.floor() as i32, clip.y.floor() as i32, clip.w.ceil() as i32, clip.h.ceil() as i32];
         match &it.cmd {
             Cmd::Fill { r, c, radius } => {
                 if *radius <= 0.0 {
@@ -61,36 +72,36 @@ pub(crate) fn render(pix: &mut Pixmap, items: &[Item], scale: f32) {
                         pix.fill_rect(sk, &p, Transform::identity(), None);
                     }
                 } else if let Some(path) = rounded(*r, *radius) {
-                    let m = mask(); pix.fill_path(&path, &paint(*c), FillRule::Winding, ts, m.as_ref());
+                    let m = clip_mask(&mut mask_cache, key, pw, ph, clip); pix.fill_path(&path, &paint(*c), FillRule::Winding, ts, m);
                 }
             }
             Cmd::Stroke { r, c, w, radius } => {
                 let half = w / 2.0;
                 if let Some(path) = rounded(Rect::new(r.x + half, r.y + half, r.w - w, r.h - w), *radius) {
-                    let m = mask();
+                    let m = clip_mask(&mut mask_cache, key, pw, ph, clip);
                     let mut p = paint(*c); p.anti_alias = *radius > 0.0;
-                    pix.stroke_path(&path, &p, &Stroke { width: *w, ..Default::default() }, ts, m.as_ref());
+                    pix.stroke_path(&path, &p, &Stroke { width: *w, ..Default::default() }, ts, m);
                 }
             }
             Cmd::Line { a, b, c, w } => {
                 let mut pb = PathBuilder::new(); pb.move_to(a.0, a.1); pb.line_to(b.0, b.1);
                 if let Some(path) = pb.finish() {
-                    let m = mask();
-                    pix.stroke_path(&path, &paint(*c), &Stroke { width: *w, ..Default::default() }, ts, m.as_ref());
+                    let m = clip_mask(&mut mask_cache, key, pw, ph, clip);
+                    pix.stroke_path(&path, &paint(*c), &Stroke { width: *w, ..Default::default() }, ts, m);
                 }
             }
             Cmd::Poly { pts, c } => {
                 let mut pb = PathBuilder::new();
                 for (i, p) in pts.iter().enumerate() { if i == 0 { pb.move_to(p.0, p.1) } else { pb.line_to(p.0, p.1) } }
                 pb.close();
-                if let Some(path) = pb.finish() { let m = mask(); pix.fill_path(&path, &paint(*c), FillRule::Winding, ts, m.as_ref()); }
+                if let Some(path) = pb.finish() { let m = clip_mask(&mut mask_cache, key, pw, ph, clip); pix.fill_path(&path, &paint(*c), FillRule::Winding, ts, m); }
             }
             Cmd::Image { r, img, smooth } => {
                 let sx = r.w / img.width() as f32 * scale; let sy = r.h / img.height() as f32 * scale;
-                let m = mask();
+                let m = clip_mask(&mut mask_cache, key, pw, ph, clip);
                 let q = if *smooth { FilterQuality::Bilinear } else { FilterQuality::Nearest };
                 pix.draw_pixmap(0, 0, img.pix.as_ref().as_ref(), &PixmapPaint { quality: q, ..Default::default() },
-                    Transform::from_row(sx, 0.0, 0.0, sy, r.x * scale, r.y * scale), m.as_ref());
+                    Transform::from_row(sx, 0.0, 0.0, sy, r.x * scale, r.y * scale), m);
             }
             Cmd::Text { x, y, s, font, size, c } => text(pix, *x * scale, *y * scale, s, *font, size * scale, *c, clip),
         }

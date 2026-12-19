@@ -68,6 +68,7 @@ impl Color {
     /// Parse "#rrggbb" or "#rgb".
     pub fn from_hex(s: &str) -> Option<Self> {
         let s = s.trim().trim_start_matches('#');
+        if !s.is_ascii() { return None; }
         let p = |i: usize, n: usize| u8::from_str_radix(&s[i..i + n], 16).ok();
         match s.len() {
             6 => Some(Self::rgb(p(0, 2)?, p(2, 2)?, p(4, 2)?)),
