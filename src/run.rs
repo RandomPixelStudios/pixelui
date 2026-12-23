@@ -59,8 +59,11 @@ pub fn run<A: App + 'static>(spec: WindowSpec, theme: Theme, make: impl FnOnce(W
     el.run_app(&mut st).expect("pixelui: event loop failed");
 }
 
+/// `PIXELUI_DEBUG` is set (looked up once, not for every event).
+fn debug() -> bool { static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *D.get_or_init(|| std::env::var_os("PIXELUI_DEBUG").is_some()) }
+
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
-struct Win { window: Rc<Window>, surface: Surface, size: (u32, u32), cursor: Cursor, spec: WindowSpec }
+struct Win { window: Rc<Window>, surface: Surface, pix: Option<tiny_skia::Pixmap>, size: (u32, u32), cursor: Cursor, spec: WindowSpec }
 
 struct Runner<A: App> {
     app: A, main_spec: WindowSpec, wins: HashMap<u64, Win>, ids: HashMap<WindowId, u64>, sh: Shared,
@@ -84,7 +87,7 @@ fn make_window(el: &ActiveEventLoop, spec: &WindowSpec) -> Win {
     let window = Rc::new(el.create_window(attrs).expect("pixelui: cannot open window"));
     let ctx = softbuffer::Context::new(window.clone()).expect("pixelui: softbuffer");
     let surface = softbuffer::Surface::new(&ctx, window.clone()).expect("pixelui: surface");
-    Win { window, surface, size: (0, 0), cursor: Cursor::Default, spec: spec.clone() }
+    Win { window, surface, pix: None, size: (0, 0), cursor: Cursor::Default, spec: spec.clone() }
 }
 
 fn map_named(n: &NamedKey) -> Option<Key> {
@@ -173,22 +176,43 @@ impl<A: App> Runner<A> {
                     Cursor::Move => CursorIcon::Move, Cursor::NotAllowed => CursorIcon::NotAllowed,
                 });
             }
-            let items: Vec<render::Item> = f.layers.values().flatten().cloned().collect();
+            let items: Vec<render::Item> = std::mem::take(&mut f.layers).into_values().flatten().collect();
             let sz = w.window.inner_size();
-            if items == f.prev && w.size == (sz.width, sz.height) { continue; }
+            let scale = w.window.scale_factor() as f32;
             let (Some(nw), Some(nh)) = (NonZeroU32::new(sz.width), NonZeroU32::new(sz.height)) else { continue };
+            let full = f.prev.is_empty() || w.size != (sz.width, sz.height) || w.pix.is_none();
+            // only the rows that changed since the last frame are drawn and copied
+            let bands = if full { vec![(0, sz.height as i32)] } else { render::damage(&f.prev, &items, scale, sz.height as i32) };
+            if bands.is_empty() { f.prev = items; continue; }
             if w.surface.resize(nw, nh).is_err() { continue; }
-            let Some(mut pix) = tiny_skia::Pixmap::new(sz.width, sz.height) else { continue };
-            render::render(&mut pix, &items, w.window.scale_factor() as f32);
-            if let Ok(mut buf) = w.surface.buffer_mut() {
-                for (d, s) in buf.iter_mut().zip(pix.data().chunks_exact(4)) {
-                    *d = (s[0] as u32) << 16 | (s[1] as u32) << 8 | s[2] as u32;
+            if full {
+                match &mut w.pix {
+                    Some(p) if (p.width(), p.height()) == (sz.width, sz.height) => p.fill(tiny_skia::Color::TRANSPARENT),
+                    p => *p = tiny_skia::Pixmap::new(sz.width, sz.height),
                 }
-                w.window.pre_present_notify();
-                let _ = buf.present();
             }
+            let Some(pix) = w.pix.as_mut() else { continue };
+            for (a, b) in &bands { render::render(pix, &items, scale, *a, *b); }
             w.size = (sz.width, sz.height);
             f.prev = items;
+            let row = sz.width as usize;
+            let shown = w.surface.buffer_mut().and_then(|mut buf| {
+                // the buffer still holds the last frame (age 1): the changed rows are enough
+                let all = [(0, sz.height as i32)];
+                let copy: &[(i32, i32)] = if !full && buf.age() == 1 { &bands } else { &all };
+                for (a, b) in copy {
+                    let (a, b) = (*a as usize * row, *b as usize * row);
+                    for (d, s) in buf[a..b].iter_mut().zip(pix.data()[a * 4..b * 4].chunks_exact(4)) {
+                        *d = (s[0] as u32) << 16 | (s[1] as u32) << 8 | s[2] as u32;
+                    }
+                }
+                w.window.pre_present_notify();
+                if full { return buf.present(); }
+                let rects: Vec<softbuffer::Rect> = bands.iter().filter_map(|(a, b)| Some(softbuffer::Rect { x: 0, y: *a as u32, width: nw, height: NonZeroU32::new((b - a) as u32)? })).collect();
+                buf.present_with_damage(&rects)
+            });
+            // not shown: draw everything again next time
+            if shown.is_err() { f.prev.clear(); }
         }
     }
 
@@ -226,7 +250,11 @@ impl<A: App> Runner<A> {
         // a second pass so state changed by this frame's input is visible immediately
         if had_input || self.sh.repaint_at.is_some_and(|t| t <= Instant::now()) { self.frame(); }
         self.sync_windows(el);
+        // fonts for characters DejaVu lacks are read in the background: redraw once they are there
+        let (loading, arrived) = crate::fonts::poll_fallback();
+        if arrived { for f in self.sh.frames.values_mut() { f.prev.clear(); } self.frame(); self.sync_windows(el); }
         self.render_all();
+        if loading || crate::fonts::fallback_loading() { let t = Instant::now() + Duration::from_millis(50); self.sh.repaint_at = Some(self.sh.repaint_at.map_or(t, |o| o.min(t))); }
         if let Some(paths) = self.sh.file_drag.take() { self.start_file_drag(paths); }
         if self.sh.quit && !self.exiting { self.exiting = true; self.app.on_exit(); el.exit(); }
     }
@@ -284,7 +312,7 @@ impl<A: App> ApplicationHandler for Runner<A> {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, wid: WindowId, ev: WindowEvent) {
-        if std::env::var_os("PIXELUI_DEBUG").is_some() { eprintln!("ev {:?}", ev); }
+        if debug() { eprintln!("ev {:?}", ev); }
         let Some(&key) = self.ids.get(&wid) else { return };
         let Some(win) = self.wins.get(&key) else { return };
         let scale = win.window.scale_factor() as f32;

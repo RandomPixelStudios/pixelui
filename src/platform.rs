@@ -1,7 +1,17 @@
 //! Small platform helpers: dark mode detection and clipboard.
 use std::cell::RefCell;
 
+/// Does the desktop use a dark theme? The answer is kept for a few seconds: on Linux it starts a program.
 pub fn prefers_dark() -> bool {
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, v)) = *last && t.elapsed().as_secs() < 5 { return v; }
+    let v = detect_dark();
+    *last = Some((std::time::Instant::now(), v));
+    v
+}
+
+fn detect_dark() -> bool {
     #[cfg(windows)]
     {
         // Read the registry directly: spawning reg.exe from a GUI app opens a console window.
@@ -20,11 +30,10 @@ pub fn prefers_dark() -> bool {
     }
     #[cfg(not(windows))]
     {
-        if let Ok(o) = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output() {
-            if String::from_utf8_lossy(&o.stdout).contains("dark") { return true; }
-        }
-        if let Ok(o) = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "gtk-theme"]).output() {
-            if String::from_utf8_lossy(&o.stdout).to_lowercase().contains("dark") { return true; }
+        // one call for all keys instead of one process per key
+        if let Ok(o) = std::process::Command::new("gsettings").args(["list-recursively", "org.gnome.desktop.interface"]).output() {
+            let t = String::from_utf8_lossy(&o.stdout).to_lowercase();
+            if t.lines().any(|l| (l.contains(" color-scheme ") || l.contains(" gtk-theme ")) && l.contains("dark")) { return true; }
         }
         let kde = dirs_config().join("kdeglobals");
         if let Ok(s) = std::fs::read_to_string(kde) {

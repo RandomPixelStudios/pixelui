@@ -29,9 +29,24 @@ pub struct TextBuffer {
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     version: u64,
-    wrap_cache: Option<(u64, u32, Vec<Vec<usize>>)>,
+    wrap_cache: Option<(u64, u32, Wraps)>,
+    /// Length of the undo stack when the text was last unmodified (loaded or saved); None = cannot be reached any more.
+    saved_depth: Option<usize>,
     want_visible: bool,
     preferred_x: Option<f32>,
+}
+
+/// Visual rows of the whole document. The index into `starts` is the visual row.
+#[derive(Clone, Debug, Default)]
+struct Wraps {
+    /// First visual row of each line, plus the total at the end.
+    first: Vec<usize>,
+    /// Start column of each visual row.
+    starts: Vec<usize>,
+}
+impl Wraps {
+    fn total(&self) -> usize { self.starts.len() }
+    fn of_line(&self, l: usize) -> &[usize] { &self.starts[self.first[l]..self.first[l + 1]] }
 }
 
 impl Default for TextBuffer { fn default() -> Self { Self::new("") } }
@@ -46,7 +61,7 @@ impl TextBuffer {
         if lines.is_empty() { lines.push(String::new()); }
         Self { lines, cursor: (0, 0), anchor: (0, 0), read_only: false, wrap: false, line_numbers: false, tab_width: 4,
             font: FontId::Mono, font_size: 13.0, soft_tabs: false, modified: false, scroll_row: 0, scroll_x: 0.0,
-            undo: Vec::new(), redo: Vec::new(), version: 0, wrap_cache: None, want_visible: false, preferred_x: None }
+            undo: Vec::new(), redo: Vec::new(), version: 0, wrap_cache: None, saved_depth: Some(0), want_visible: false, preferred_x: None }
     }
     pub fn text(&self) -> String { self.lines.join("\n") }
     pub fn set_text(&mut self, text: &str) { let keep = (self.read_only, self.wrap, self.line_numbers, self.tab_width, self.font, self.font_size, self.soft_tabs);
@@ -78,13 +93,18 @@ impl TextBuffer {
         self.version += 1; self.modified = true;
         (end_line, end_col)
     }
+    /// Call before every change: the owner clears `modified` when it saves, remember where that was.
+    fn note_saved(&mut self) { if !self.modified { self.saved_depth = Some(self.undo.len()); } }
     fn edit(&mut self, a: Pos, b: Pos, text: &str) {
+        let was_saved = !self.modified;
+        self.note_saved();
+        if self.saved_depth.is_some_and(|d| d > self.undo.len()) { self.saved_depth = None; }
         let removed = self.range_text(a, b);
         let before = self.cursor;
         let end = self.raw_replace(a, b, text);
         // merge consecutive single-character typing into one undo step
         let merge = text.chars().count() == 1 && removed.is_empty() && !text.contains(['\n', ' ']);
-        let can_merge = merge && self.undo.last().is_some_and(|last| last.removed.is_empty() && !last.inserted.contains(['\n', ' ']) && self.pos_after(last.start, &last.inserted) == a);
+        let can_merge = merge && !was_saved && self.undo.last().is_some_and(|last| last.removed.is_empty() && !last.inserted.contains(['\n', ' ']) && self.pos_after(last.start, &last.inserted) == a);
         if can_merge {
             if let Some(last) = self.undo.last_mut() {
                 last.inserted.push_str(text);
@@ -92,7 +112,7 @@ impl TextBuffer {
             }
         }
         self.undo.push(Edit { start: a, removed, inserted: text.to_string(), cursor_before: before });
-        if self.undo.len() > 2000 { self.undo.remove(0); }
+        if self.undo.len() > 2000 { self.undo.remove(0); self.saved_depth = self.saved_depth.and_then(|d| d.checked_sub(1)); }
         self.redo.clear();
         self.cursor = end; self.anchor = end; self.want_visible = true; self.preferred_x = None;
     }
@@ -101,19 +121,22 @@ impl TextBuffer {
         if parts.len() == 1 { (start.0, start.1 + clen(s)) } else { (start.0 + parts.len() - 1, clen(parts.last().unwrap())) }
     }
     pub fn undo(&mut self) {
+        self.note_saved();
         if let Some(e) = self.undo.pop() {
             let end = self.pos_after(e.start, &e.inserted);
             self.raw_replace(e.start, end, &e.removed);
             self.cursor = e.cursor_before; self.anchor = self.cursor; self.cursor = self.clamp(self.cursor); self.anchor = self.cursor;
             self.redo.push(e); self.want_visible = true;
-            if self.undo.is_empty() { self.modified = false; }
+            self.modified = self.saved_depth != Some(self.undo.len());
         }
     }
     pub fn redo(&mut self) {
+        self.note_saved();
         if let Some(e) = self.redo.pop() {
             let end = self.pos_after(e.start, &e.removed);
             let p = self.raw_replace(e.start, end, &e.inserted);
             self.cursor = p; self.anchor = p; self.undo.push(e); self.want_visible = true;
+            self.modified = self.saved_depth != Some(self.undo.len());
         }
     }
     /// Insert text at the cursor, replacing the selection.
@@ -168,7 +191,8 @@ impl TextBuffer {
         let mut last = None;
         while self.find(needle, case, whole, false) {
             let p = self.selection().0;
-            if last.is_some_and(|l: Pos| p <= l) { break; }
+            // before the last replacement: the search started again at the top (right behind it is the next match)
+            if last.is_some_and(|l: Pos| p < l) { break; }
             self.insert(with); last = Some(self.cursor); n += 1;
         }
         n
@@ -181,58 +205,51 @@ impl TextBuffer {
         for (i, c) in line.chars().enumerate().skip(from).take(to - from) { let a = self.adv(c); if x < pos + a / 2.0 { return i; } pos += a; }
         to
     }
-    /// Wrap break columns per line (each line's visual rows start at these columns).
-    fn wraps(&mut self, width: f32) -> &Vec<Vec<usize>> {
+    /// Visual rows of all lines, computed once per text version and width.
+    fn wraps(&mut self, width: f32) -> &Wraps {
         let key = (self.version, if self.wrap { width as u32 } else { 0 });
         if self.wrap_cache.as_ref().is_none_or(|c| (c.0, c.1) != key) {
-            let mut all = Vec::with_capacity(self.lines.len());
+            let wrap = self.wrap && width > 20.0;
+            let mut w = Wraps { first: Vec::with_capacity(self.lines.len() + 1), starts: Vec::with_capacity(self.lines.len()) };
+            let ascii: Vec<f32> = if wrap { (0..128u8).map(|b| self.adv(b as char)).collect() } else { Vec::new() };
+            let widest = ascii[..].iter().skip(32).copied().fold(ascii.get(9).copied().unwrap_or(0.0), f32::max);
+            let adv = |c: char| ascii.get(c as usize).copied().unwrap_or_else(|| self.adv(c));
             for l in &self.lines {
-                let mut starts = vec![0];
-                if self.wrap && width > 20.0 {
-                    let chars: Vec<char> = l.chars().collect();
-                    let mut x = 0.0; let mut last_space = None; let mut row_start = 0;
-                    let mut i = 0;
-                    while i < chars.len() {
-                        let a = self.adv(chars[i]);
-                        if x + a > width && i > row_start {
-                            let brk = match last_space { Some(s) if s > row_start => s + 1, _ => i };
-                            starts.push(brk); row_start = brk; last_space = None;
-                            x = chars[brk..i].iter().map(|c| self.adv(*c)).sum();
-                        }
-                        if chars[i] == ' ' { last_space = Some(i); }
-                        x += a; i += 1;
+                w.first.push(w.starts.len());
+                w.starts.push(0);
+                // short lines cannot wrap, no need to measure them
+                if !wrap || (l.len() as f32 * widest <= width && l.is_ascii()) { continue; }
+                let chars: Vec<char> = l.chars().collect();
+                let mut x = 0.0; let mut last_space = None; let mut row_start = 0;
+                for i in 0..chars.len() {
+                    let a = adv(chars[i]);
+                    if x + a > width && i > row_start {
+                        let brk = match last_space { Some(s) if s > row_start => s + 1, _ => i };
+                        w.starts.push(brk); row_start = brk; last_space = None;
+                        x = chars[brk..i].iter().map(|c| adv(*c)).sum();
                     }
+                    if chars[i] == ' ' { last_space = Some(i); }
+                    x += a;
                 }
-                all.push(starts);
             }
-            self.wrap_cache = Some((key.0, key.1, all));
+            w.first.push(w.starts.len());
+            self.wrap_cache = Some((key.0, key.1, w));
         }
         &self.wrap_cache.as_ref().unwrap().2
     }
     /// (visual row of pos, total visual rows)
     fn visual(&mut self, width: f32, p: Pos) -> (usize, usize) {
         let w = self.wraps(width);
-        let mut row = 0; let mut total = 0;
-        for (i, starts) in w.iter().enumerate() {
-            if i == p.0 { row = total + starts.iter().rposition(|s| *s <= p.1).unwrap_or(0); }
-            total += starts.len();
-        }
-        (row, total)
+        let l = p.0.min(w.first.len() - 2);
+        (w.first[l] + w.of_line(l).iter().rposition(|s| *s <= p.1).unwrap_or(0), w.total())
     }
     /// Map visual row → (line, start col, end col).
     fn row_info(&mut self, width: f32, vrow: usize) -> Option<(usize, usize, usize)> {
-        let lens: Vec<usize> = self.lines.iter().map(|l| clen(l)).collect();
         let w = self.wraps(width);
-        let mut acc = 0;
-        for (i, starts) in w.iter().enumerate() {
-            if vrow < acc + starts.len() {
-                let k = vrow - acc;
-                let s = starts[k]; let e = starts.get(k + 1).copied().unwrap_or(lens[i]);
-                return Some((i, s, e));
-            }
-            acc += starts.len();
-        }
-        None
+        let s = *w.starts.get(vrow)?;
+        let l = w.first.partition_point(|f| *f <= vrow) - 1;
+        let next = (vrow + 1 < w.first[l + 1]).then(|| w.starts[vrow + 1]);
+        Some((l, s, next.unwrap_or_else(|| clen(&self.lines[l]))))
     }
 }
 
@@ -305,7 +322,7 @@ impl Ui<'_> {
                     _ => used = false,
                 }
                 if let Some(d) = vert {
-                    let px = buf.preferred_x.unwrap_or_else(|| { let (l, c) = buf.cursor; let s = buf.wraps(text_w0)[l].iter().rev().find(|s| **s <= c).copied().unwrap_or(0); buf.x_of(&buf.lines[l].clone(), s, c) });
+                    let px = buf.preferred_x.unwrap_or_else(|| { let (l, c) = buf.cursor; let s = buf.wraps(text_w0).of_line(l).iter().rev().find(|s| **s <= c).copied().unwrap_or(0); buf.x_of(&buf.lines[l].clone(), s, c) });
                     let (vr, total) = buf.visual(text_w0, buf.cursor);
                     let target = (vr as isize + d).clamp(0, total as isize - 1) as usize;
                     if let Some((l, s, e)) = buf.row_info(text_w0, target) {
@@ -424,5 +441,53 @@ impl Ui<'_> {
         }
         self.stroke_rounded(r, if focused { t.highlight } else { t.border }, 1.0, 2.0);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_all_takes_matches_next_to_each_other() {
+        for (text, needle, with, n, want) in [("aaa", "a", "b", 3, "bbb"), ("aaa", "a", "", 3, ""), ("xaax", "a", "aa", 2, "xaaaax"), ("aa\na", "a", "\n", 3, "\n\n\n\n")] {
+            let mut b = TextBuffer::new(text);
+            assert_eq!((b.replace_all(needle, with, true, false), b.text().as_str()), (n, want), "{text} {needle} {with}");
+        }
+    }
+
+    #[test]
+    fn wrapped_rows_map_back_to_lines() {
+        let mut b = TextBuffer::new("short\n\naaa bbb ccc ddd eee fff ggg hhh\nümläut wörds thät dö nöt fit intö öne röw\nend");
+        b.wrap = true;
+        let (_, total) = b.visual(90.0, (0, 0));
+        assert!(total > b.lines.len());
+        let mut at = (0, 0);
+        for v in 0..total {
+            let (l, s, e) = b.row_info(90.0, v).unwrap();
+            assert!(s <= e);
+            if v > 0 && l == at.0 { assert_eq!(s, at.1, "rows of a line continue where the last one ended"); } else { assert_eq!(s, 0); }
+            assert_eq!(b.visual(90.0, (l, s)), (v, total));
+            at = (l, e);
+        }
+        assert_eq!(at, (4, 3));
+        assert!(b.row_info(90.0, total).is_none());
+    }
+
+    #[test]
+    fn undo_after_saving_counts_as_modified() {
+        let mut b = TextBuffer::new("x");
+        b.insert("a"); b.insert("b");
+        b.modified = false; // saved
+        b.insert("c");
+        assert!(b.modified);
+        b.undo();
+        assert_eq!(b.text(), "abx");
+        assert!(!b.modified, "back at the saved text");
+        b.undo();
+        assert_eq!(b.text(), "x");
+        assert!(b.modified, "the file on disk still has the change");
+        b.redo();
+        assert!(!b.modified);
     }
 }

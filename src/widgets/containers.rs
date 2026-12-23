@@ -58,7 +58,7 @@ impl Ui<'_> {
             x -= 6.0;
         }
         if out.is_none() && self.key(Key::Enter, Mods::NONE) { out = Some(0); }
-        if out.is_none() && labels.len() > 1 && self.key(Key::Escape, Mods::NONE) { out = Some(labels.len() - 1); }
+        if out.is_none() && !labels.is_empty() && self.key(Key::Escape, Mods::NONE) { out = Some(labels.len() - 1); }
         out
     }
 
