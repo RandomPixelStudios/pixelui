@@ -21,26 +21,25 @@ impl Ui<'_> {
         let lay = (self.layer + 1).max(layer::MODAL);
         let t = self.theme().clone();
         let mut st = self.state::<DialogState>(id).clone();
-        let (w, h) = (w.min(win.w - 8.0), h.min(win.h - 8.0));
-        let th = t.row_height + 6.0;
+        // the sizes are meant for rows of 22; taller rows need more room
+        let (w, h) = ((w * 1.06 + 16.0).min(win.w - 8.0), (h * (t.row_height / 22.0).max(1.0) + 22.0).min(win.h - 8.0));
+        let th = t.row_height + 18.0;
         let mut dr = win.centered(w, h).translate(st.offset.0, st.offset.1);
         dr.x = dr.x.clamp(0.0, (win.w - w).max(0.0)); dr.y = dr.y.clamp(0.0, (win.h - h).max(0.0));
         let mut u = self.child_unclipped(win, lay);
-        u.fill(win, Color::rgba(0, 0, 0, 50));
+        u.fill(win, if t.dark_mode { Color::rgba(0, 0, 0, 130) } else { Color::rgba(0, 0, 0, 90) });
         u.block(win);
         u.grab_keys();
-        u.fill_rounded(dr.translate(3.0, 4.0), t.shadow, 6.0);
-        u.fill_rounded(dr, t.window, 4.0);
-        u.stroke_rounded(dr, t.dark, 1.0, 4.0);
+        for g in [10.0, 6.0, 2.0] { u.fill_rounded(dr.expand(g).translate(0.0, 6.0), t.shadow.with_alpha(t.shadow.a / 2), 12.0 + g); }
+        u.fill_rounded(dr, t.border, 12.0);
+        u.fill_rounded(dr.shrink(1.0), t.window, 11.0);
         let tr = Rect::new(dr.x, dr.y, dr.w, th);
-        u.fill_rounded(tr.shrink(1.0), t.button.mix(t.mid, 0.35), 3.0);
-        u.hline(dr.x + 1.0, dr.right() - 1.0, tr.bottom(), t.border);
-        u.text_in(tr.shrink2(10.0, 0.0), title, FontId::Bold, t.font_size, t.window_text, 0.0);
+        u.text_in(tr.shrink2(18.0, 0.0), title, FontId::Bold, t.font_size + 2.0, t.window_text, 0.0);
         let resp = u.interact(tr, id.with("title"));
         if resp.pressed { st.grab = st.offset; }
         if resp.held { st.offset = (st.grab.0 + resp.drag_delta.0, st.grab.1 + resp.drag_delta.1); u.set_cursor(Cursor::Move); }
         *u.state::<DialogState>(id) = st;
-        let inner = Rect::new(dr.x + 10.0, tr.bottom() + 8.0, dr.w - 20.0, dr.h - th - 16.0);
+        let inner = Rect::new(dr.x + 18.0, tr.bottom() + 2.0, dr.w - 36.0, dr.h - th - 18.0);
         let mut c = u.child(inner);
         f(&mut c)
     }
@@ -55,7 +54,7 @@ impl Ui<'_> {
             x -= widths[i];
             let br = Rect::new(x, r.y, widths[i], r.h);
             if self.button_ex(br, l, i == 0, None).clicked { out = Some(i); }
-            x -= 6.0;
+            x -= 8.0;
         }
         if out.is_none() && self.key(Key::Enter, Mods::NONE) { out = Some(0); }
         if out.is_none() && !labels.is_empty() && self.key(Key::Escape, Mods::NONE) { out = Some(labels.len() - 1); }
@@ -67,7 +66,6 @@ impl Ui<'_> {
         let t = self.theme().clone();
         let mut out = TabResponse::default();
         self.fill(r, t.window);
-        self.hline(r.x, r.right(), r.bottom() - 1.0, t.border);
         let n = labels.len().max(1);
         let natural: Vec<f32> = labels.iter().map(|l| crate::fonts::text_width(FontId::Bold, t.font_size, l) + if closable { 40.0 } else { 24.0 }).collect();
         let total: f32 = natural.iter().sum();
@@ -79,26 +77,24 @@ impl Ui<'_> {
         let mut held_any = false;
         for (i, l) in labels.iter().enumerate() {
             let w = (natural[i] * scale).max(30.0);
-            let tr = Rect::new(x, r.y + 2.0, w - 2.0, r.h - 2.0);
+            let tr = Rect::new(x, r.y + 1.0, w - 4.0, r.h - 5.0);
             rects.push(tr);
             if self.mouse().is_some_and(|(mx, my)| tr.contains(mx, my)) { out.hovered = Some(i); }
             let resp = self.interact(tr, id.with(("tab", i)));
             if resp.held { held_any = true; if resp.dragging && labels.len() > 1 { dragging = Some(i); } }
             let act = i == active;
-            let bg = if act { t.base } else if resp.hovered { t.button.mix(t.light, 0.5) } else { t.button };
-            self.fill_rounded(tr, bg, 3.0);
-            self.stroke_rounded(tr, t.border, 1.0, 3.0);
-            if act { self.fill(Rect::new(tr.x + 1.0, tr.bottom() - 3.0, tr.w - 2.0, 4.0), bg); self.fill(Rect::new(tr.x + 2.0, tr.y + 1.0, tr.w - 4.0, 2.0), t.highlight); }
+            if act { self.fill_rounded(tr, t.border, t.radius); self.fill_rounded(tr.shrink(1.0), t.base, t.radius - 1.0); }
+            else if resp.hovered { self.fill_rounded(tr, t.mid.with_alpha(130), t.radius); }
             let font = if act { FontId::Bold } else { FontId::Sans };
             let lr = if closable { Rect::new(tr.x + 8.0, tr.y, tr.w - 26.0, tr.h) } else { tr.shrink2(8.0, 0.0) };
-            self.text_in(lr, l, font, t.font_size, t.window_text, if closable { 0.0 } else { 0.5 });
+            self.text_in(lr, l, font, t.font_size, if act { t.window_text } else { t.muted }, if closable { 0.0 } else { 0.5 });
             if closable && n > 1 {
                 let cr = Rect::new(tr.right() - 18.0, tr.y + (tr.h - 14.0) / 2.0, 14.0, 14.0);
                 let cresp = self.interact(cr, id.with(("close", i)));
                 if cresp.hovered { self.fill_rounded(cr, t.mid, 3.0); }
                 let c = cr.center();
-                self.line((c.0 - 3.5, c.1 - 3.5), (c.0 + 3.5, c.1 + 3.5), t.window_text, 1.3);
-                self.line((c.0 + 3.5, c.1 - 3.5), (c.0 - 3.5, c.1 + 3.5), t.window_text, 1.3);
+                self.line((c.0 - 3.5, c.1 - 3.5), (c.0 + 3.5, c.1 + 3.5), t.muted, 1.3);
+                self.line((c.0 + 3.5, c.1 - 3.5), (c.0 - 3.5, c.1 + 3.5), t.muted, 1.3);
                 if cresp.clicked { out.close_clicked = Some(i); }
             }
             if resp.pressed && out.close_clicked.is_none() { out.clicked = Some(i); }
@@ -156,7 +152,7 @@ impl Ui<'_> {
             *ratio = (g + d / len).clamp(0.05, 0.95);
         }
         if resp.double_clicked { *ratio = 0.5; }
-        if resp.hovered || resp.held { self.fill(hr, t.mid.with_alpha(120)); }
+        if resp.hovered || resp.held { self.fill_rounded(hr.centered(if vertical { 3.0 } else { 48.0 }, if vertical { 48.0 } else { 3.0 }), t.dark, 1.5); }
         (first, second)
     }
 }

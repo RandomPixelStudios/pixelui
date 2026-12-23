@@ -52,16 +52,19 @@ pub type CellFn<'f> = dyn FnMut(&mut Ui, usize, usize, Rect, bool) + 'f;
 pub struct TableOpts { pub header: bool, pub row_height: f32, pub focused: bool, pub show_cursor: bool, pub alt_rows: bool, pub grid: bool, pub sort: Option<(usize, bool)>, pub keyboard: bool }
 impl Default for TableOpts { fn default() -> Self { Self { header: true, row_height: 0.0, focused: false, show_cursor: true, alt_rows: false, grid: false, sort: None, keyboard: true } } }
 
+/// Free space left of the first column.
+pub const TABLE_PAD: f32 = 7.0;
+
 impl Ui<'_> {
     /// Draw a table. The last column stretches to fill. Arrow keys / PgUp / PgDn / Home / End move the cursor
     /// when `opts.focused`; everything else is left to the caller.
     pub fn table(&mut self, id: Id, r: Rect, cols: &mut [Column], rows: usize, st: &mut TableState, opts: &TableOpts, cell: &mut CellFn) -> TableResponse {
         let t = self.theme().clone();
         let rh = if opts.row_height > 0.0 { opts.row_height } else { t.row_height };
-        let hh = if opts.header { t.row_height + 2.0 } else { 0.0 };
+        let hh = if opts.header { t.row_height + 4.0 } else { 0.0 };
         let mut out = TableResponse::default();
-        self.fill(r, t.base);
-        let total_w: f32 = cols.iter().map(|c| c.width).sum();
+        self.fill_rounded(r, t.base, t.radius);
+        let total_w: f32 = cols.iter().map(|c| c.width).sum::<f32>() + TABLE_PAD;
         let inner = r.shrink(1.0);
         let body_h = inner.h - hh;
         let vis = ((body_h - 0.0) / rh).floor().max(1.0) as usize;
@@ -78,7 +81,7 @@ impl Ui<'_> {
         // stretch last column
         let mut widths: Vec<f32> = cols.iter().map(|c| c.width).collect();
         if let Some(last) = widths.last_mut() { let rest = body_w - (total_w - *last); if rest > *last { *last = rest; } }
-        let x0 = inner.x - st.hscroll;
+        let x0 = inner.x + TABLE_PAD - st.hscroll;
 
         // keyboard
         if opts.focused && opts.keyboard && rows > 0 {
@@ -110,24 +113,28 @@ impl Ui<'_> {
         if opts.header {
             let hr = Rect::new(inner.x, inner.y, body_w, hh);
             let mut hu = self.child(hr);
-            hu.fill(hr, t.button);
             hu.hline(hr.x, hr.right(), hr.bottom() - 1.0, t.border);
             let mut x = x0;
             for (ci, w) in widths.iter().enumerate() {
                 let cr = Rect::new(x, hr.y, *w, hh);
                 let hid = id.with(("hdr", ci));
                 let resp = hu.interact(Rect::new(cr.x + 3.0, cr.y, cr.w - 6.0, cr.h), hid);
-                if resp.hovered { hu.fill(cr, t.button.mix(t.light, 0.5)); }
+                if resp.hovered { hu.fill_rounded(cr.shrink(3.0), t.hover, t.radius - 2.0); }
                 if resp.clicked { out.header_clicked = Some(ci); }
-                let mut title = cols[ci].title.clone();
-                if let Some((sc, desc)) = opts.sort { if sc == ci { title = format!("{} {}", title, if desc { "▼" } else { "▲" }); } }
-                hu.text_in(cr.shrink2(6.0, 0.0), &title, FontId::Sans, t.font_size, t.button_text, cols[ci].align);
-                hu.vline(cr.right() - 1.0, cr.y + 3.0, cr.bottom() - 3.0, t.border);
+                let sorted = opts.sort.filter(|s| s.0 == ci);
+                let tw = crate::fonts::text_width(FontId::Bold, t.font_size - 1.0, &cols[ci].title);
+                let mut tr = cr.shrink2(6.0, 0.0);
+                if sorted.is_some() && cols[ci].align > 0.0 { tr.w -= 13.0; }
+                hu.text_in(tr, &cols[ci].title, FontId::Bold, t.font_size - 1.0, if sorted.is_some() { t.text } else { t.muted }, cols[ci].align);
+                if let Some((_, desc)) = sorted {
+                    let (ax, ay, d) = (if cols[ci].align > 0.0 { tr.right() + 8.0 } else { tr.x + tw + 9.0 }, cr.y + cr.h / 2.0, if desc { -2.0 } else { 2.0 });
+                    hu.line((ax - 3.5, ay + d), (ax, ay - d), t.highlight, 1.6); hu.line((ax, ay - d), (ax + 3.5, ay + d), t.highlight, 1.6);
+                }
                 // resize handle
                 let handle = Rect::new(cr.right() - 4.0, cr.y, 8.0, cr.h);
                 let rid = id.with(("resize", ci));
                 let rr = hu.interact(handle, rid);
-                if rr.hovered || rr.held { hu.set_cursor(Cursor::ResizeH); }
+                if rr.hovered || rr.held { hu.set_cursor(Cursor::ResizeH); hu.fill_rounded(Rect::new(cr.right() - 1.5, cr.y + 6.0, 2.0, cr.h - 12.0), t.highlight, 1.0); }
                 #[derive(Default)] struct W(f32);
                 if rr.pressed { hu.state::<W>(rid).0 = cols[ci].width; }
                 if rr.held {
@@ -160,8 +167,12 @@ impl Ui<'_> {
             let is_cur = opts.show_cursor && row == st.cursor;
             if opts.alt_rows && row % 2 == 1 { bu.fill(rowr, t.alt_base); }
             if is_cur {
-                if opts.focused { bu.fill(rowr, t.highlight); } else { bu.stroke(rowr, t.highlight); }
-            }
+                let pill = rowr.shrink2(3.0, 0.5);
+                if opts.focused {
+                    bu.fill_rounded(pill, t.selection, t.radius - 2.0);
+                    bu.fill_rounded(Rect::new(pill.x, pill.y + pill.h * 0.2, 3.0, pill.h * 0.6), t.highlight, 1.5);
+                } else { bu.stroke_rounded(pill.shrink(0.5), t.dark.with_alpha(150), 1.0, t.radius - 2.0); }
+            } else if resp.hovered && out.row_under_mouse == Some(row) { bu.fill_rounded(rowr.shrink2(3.0, 0.5), t.hover, t.radius - 2.0); }
             let mut x = x0;
             for (ci, w) in widths.iter().enumerate() {
                 let cr = Rect::new(x, y, *w, rh);
@@ -181,7 +192,7 @@ impl Ui<'_> {
             let sr = Rect::new(inner.x, body.bottom(), body_w, SCROLLBAR);
             self.scrollbar_h(id.with("hs"), sr, &mut st.hscroll, total_w, body_w);
         }
-        self.stroke_rounded(r, if opts.focused { t.highlight } else { t.border }, 1.0, 2.0);
+        self.stroke_rounded(r, if opts.focused { t.highlight } else { t.border }, 1.0, t.radius);
         out
     }
 
@@ -191,7 +202,7 @@ impl Ui<'_> {
         let t = self.theme().clone();
         let opts = TableOpts { header: false, focused, ..Default::default() };
         let resp = self.table(id, r, &mut cols, items.len(), st, &opts, &mut |ui, row, _c, cr, sel| {
-            ui.text_in(cr.shrink2(4.0, 0.0), &items[row], FontId::Sans, t.font_size, if sel { t.highlighted_text } else { t.text }, 0.0);
+            ui.text_in(cr.shrink2(4.0, 0.0), &items[row], FontId::Sans, t.font_size, if sel { t.selection_text } else { t.text }, 0.0);
         });
         if let Some(c) = resp.clicked { st.cursor = c; self.request_focus(id); }
         if focused { self.focusable(id); }

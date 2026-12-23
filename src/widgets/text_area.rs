@@ -439,7 +439,7 @@ impl Ui<'_> {
             let content = (max_w + 60.0).max(buf.scroll_x + text_w0);
             self.scrollbar_h(id.with("hs"), hr, &mut buf.scroll_x, content, text_w0);
         }
-        self.stroke_rounded(r, if focused { t.highlight } else { t.border }, 1.0, 2.0);
+        self.stroke_rounded(r, if focused { t.highlight } else { t.border }, 1.0, 4.0);
         out
     }
 }

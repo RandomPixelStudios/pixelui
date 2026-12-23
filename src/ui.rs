@@ -194,8 +194,8 @@ impl<'a> Ui<'a> {
     /// Sunken frame (like a list or text field border).
     pub fn frame_sunken(&mut self, r: Rect, focused: bool) {
         let t = self.s.theme.clone();
-        self.fill(r, t.base);
-        self.stroke_rounded(r, if focused { t.highlight } else { t.border }, 1.0, 2.0);
+        self.fill_rounded(r, t.base, t.radius);
+        self.stroke_rounded(r, if focused { t.highlight } else { t.border }, 1.0, t.radius);
     }
     /// Raised panel background.
     pub fn panel(&mut self, r: Rect) { let t = self.s.theme.clone(); self.fill(r, t.window); self.stroke(r, t.border); }

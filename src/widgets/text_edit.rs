@@ -52,6 +52,13 @@ impl Ui<'_> {
 
     /// Text field with placeholder hint and optional password masking.
     pub fn text_edit_ex(&mut self, id: Id, r: Rect, text: &mut String, hint: &str, password: bool) -> EditResponse {
+        self.text_edit_full(id, r, text, hint, password, 0.0)
+    }
+    /// Field that leaves `inset` free at its right end (for a button drawn there).
+    pub(crate) fn text_edit_inset(&mut self, id: Id, r: Rect, text: &mut String, inset: f32) -> EditResponse { self.text_edit_full(id, r, text, "", false, inset) }
+
+    fn text_edit_full(&mut self, id: Id, frame: Rect, text: &mut String, hint: &str, password: bool, inset: f32) -> EditResponse {
+        let r = Rect::new(frame.x, frame.y, frame.w - inset, frame.h);
         self.focusable(id);
         let resp = self.interact(r, id);
         if resp.hovered { self.set_cursor(Cursor::Text); }
@@ -59,7 +66,7 @@ impl Ui<'_> {
         let focused = self.has_focus(id);
         let t = self.theme().clone();
         let fs = t.font_size;
-        let pad = 5.0;
+        let pad = 8.0;
         let shown = |s: &str| if password { "•".repeat(char_len(s)) } else { s.to_string() };
         let mut st = self.state::<EditState>(id).clone();
         let mut out = EditResponse { response: resp, focused, ..Default::default() };
@@ -134,8 +141,8 @@ impl Ui<'_> {
         }
         // paint
         let disp = shown(text);
-        self.fill_rounded(r, if self.enabled { t.base } else { t.window }, 2.0);
-        self.stroke_rounded(r, if focused { t.highlight } else { t.border }, 1.0, 2.0);
+        self.fill_rounded(frame, if self.enabled { t.base } else { t.window }, t.radius);
+        self.stroke_rounded(frame, if focused { t.highlight } else { t.border }, if focused { 1.5 } else { 1.0 }, t.radius);
         let inner = r.shrink2(pad, 0.0);
         let cx = fonts::text_width(FontId::Sans, fs, &disp.chars().take(st.cursor).collect::<String>());
         if cx - st.scroll > inner.w - 2.0 { st.scroll = cx - inner.w + 2.0; }

@@ -22,18 +22,49 @@ fn paint(c: Color) -> Paint<'static> {
     p
 }
 
-fn rounded(r: Rect, rad: f32) -> Option<tiny_skia::Path> {
-    if rad <= 0.0 { return Some(PathBuilder::from_rect(tiny_skia::Rect::from_xywh(r.x, r.y, r.w, r.h)?)); }
-    let rad = rad.min(r.w / 2.0).min(r.h / 2.0);
-    let mut pb = PathBuilder::new();
-    let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
-    let k = 0.4477 * rad;
-    pb.move_to(x0 + rad, y0); pb.line_to(x1 - rad, y0);
-    pb.cubic_to(x1 - k, y0, x1, y0 + k, x1, y0 + rad); pb.line_to(x1, y1 - rad);
-    pb.cubic_to(x1, y1 - k, x1 - k, y1, x1 - rad, y1); pb.line_to(x0 + rad, y1);
-    pb.cubic_to(x0 + k, y1, x0, y1 - k, x0, y1 - rad); pb.line_to(x0, y0 + rad);
-    pb.cubic_to(x0, y0 + k, x0 + k, y0, x0 + rad, y0); pb.close();
-    pb.finish()
+/// Move the edges of a box to whole pixels: sharp lines, and the same picture no matter which rows are redrawn.
+/// Circles stay as they are, they would become oval.
+fn snap(r: Rect, radius: f32, scale: f32) -> Rect {
+    if radius * 2.0 >= r.w.min(r.h) - 0.01 { return r; }
+    let e = |v: f32| (v * scale).round() / scale;
+    let (x, y) = (e(r.x), e(r.y));
+    Rect::new(x, y, e(r.right()) - x, e(r.bottom()) - y)
+}
+
+/// Fill a rounded box, or draw only its edge `line` pixels wide. All sizes in pixels, `y0` is the first row of `data`.
+/// Every pixel is computed from its distance to the edge, so it does not depend on the rows being drawn.
+#[allow(clippy::too_many_arguments)]
+fn rounded_box(data: &mut [u8], pw: i32, y0: i32, r: Rect, rad: f32, line: Option<f32>, col: Color, clip: Px) {
+    let (hx, hy) = (r.w / 2.0, r.h / 2.0);
+    if hx <= 0.0 || hy <= 0.0 { return; }
+    let rad = rad.min(hx).min(hy);
+    let (mx, my) = (r.x + hx, r.y + hy);
+    let (xa, xb) = ((r.x.floor() as i32).max(clip[0]), (r.right().ceil() as i32).min(clip[2]));
+    // columns between the corners all look the same
+    let side = rad + line.unwrap_or(0.0) + 1.0;
+    let ma = ((r.x + side).ceil() as i32).clamp(xa, xb.max(xa));
+    let mb = ((r.right() - side).floor() as i32).clamp(ma, xb.max(ma));
+    let blend = |px: &mut [u8], cov: f32| {
+        let a = (cov * col.a as f32 + 0.5) as u32;
+        if a == 0 { return; }
+        for (d, s) in px.iter_mut().zip([col.r, col.g, col.b, 255]) { *d = ((s as u32 * a + *d as u32 * (255 - a) + 127) / 255) as u8; }
+    };
+    for y in ((r.y.floor() as i32) - y0).max(clip[1])..((r.bottom().ceil() as i32) - y0).min(clip[3]) {
+        let qy = ((y + y0) as f32 + 0.5 - my).abs() - (hy - rad);
+        let cover = |qx: f32| {
+            let d = if qx > 0.0 && qy > 0.0 { qx.hypot(qy) } else { qx.max(qy) } - rad;
+            let c = |d: f32| (0.5 - d).clamp(0.0, 1.0);
+            c(d) - line.map_or(0.0, |w| c(d + w))
+        };
+        let at = |x: i32| ((y * pw + x) * 4) as usize;
+        for x in (xa..ma).chain(mb..xb) { let i = at(x); blend(&mut data[i..i + 4], cover((x as f32 + 0.5 - mx).abs() - (hx - rad))); }
+        let c = cover(f32::MIN);
+        if ma < mb && c > 0.0 {
+            let row = &mut data[at(ma)..at(mb)];
+            if c >= 1.0 && col.a == 255 { for px in row.chunks_exact_mut(4) { px.copy_from_slice(&[col.r, col.g, col.b, 255]); } }
+            else { for px in row.chunks_exact_mut(4) { blend(px, c); } }
+        }
+    }
 }
 
 /// Integer pixel rectangle: x0, y0, x1, y1.
@@ -120,7 +151,7 @@ fn render_rows(pix: &mut Pixmap, items: &[Item], scale: f32, y0: i32, y1: i32) {
         if c.is_empty() || c.bottom() < y0 as f32 || c.y > y1 as f32 { continue; }
         // clip in band pixels
         let (cx, cy) = (c.x.floor() as i32, c.y.floor() as i32);
-        let clip: Px = [cx.max(0), (cy - y0).max(0), (cx + c.w.ceil() as i32).min(pw), (cy + c.h.ceil() as i32 - y0).min(ph)];
+        let clip: Px = [cx.max(0), (cy - y0).max(0), (c.right().ceil() as i32).min(pw), (c.bottom().ceil() as i32 - y0).min(ph)];
         if clip[0] >= clip[2] || clip[1] >= clip[3] { continue; }
         // what the command touches; most items lie completely inside their clip and need no mask at all
         let b = bounds(&it.cmd);
@@ -138,12 +169,18 @@ fn render_rows(pix: &mut Pixmap, items: &[Item], scale: f32, y0: i32, y1: i32) {
                         let mut p = paint(*col); p.anti_alias = false;
                         band.fill_rect(sk, &p, Transform::identity(), None);
                     }
-                } else if let Some(path) = rounded(*r, *radius) { band.fill_path(&path, &paint(*col), FillRule::Winding, ts, mask!()); }
+                } else { let r = snap(*r, *radius, scale); rounded_box(band.data_mut(), pw, y0, Rect::new(r.x * scale, r.y * scale, r.w * scale, r.h * scale), radius * scale, None, *col, clip); }
             }
             Cmd::Stroke { r, c, w, radius } => {
                 let half = w / 2.0;
-                if let Some(path) = rounded(Rect::new(r.x + half, r.y + half, r.w - w, r.h - w), *radius) {
-                    let mut p = paint(*c); p.anti_alias = *radius > 0.0;
+                let r = snap(*r, *radius, scale);
+                if *radius > 0.0 {
+                    rounded_box(band.data_mut(), pw, y0, Rect::new(r.x * scale, r.y * scale, r.w * scale, r.h * scale), (radius + half) * scale, Some(w * scale), *c, clip);
+                    continue;
+                }
+                if let Some(sk) = tiny_skia::Rect::from_xywh(r.x + half, r.y + half, r.w - w, r.h - w) {
+                    let path = PathBuilder::from_rect(sk);
+                    let mut p = paint(*c); p.anti_alias = false;
                     band.stroke_path(&path, &p, &Stroke { width: *w, ..Default::default() }, ts, mask!());
                 }
             }

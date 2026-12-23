@@ -6,7 +6,7 @@ A self-rendering, immediate-mode GUI toolkit for Rust, made by RandomPixelStudio
 No C++, no system toolkit: windows come from [winit](https://crates.io/crates/winit), pixels are drawn
 with [tiny-skia](https://crates.io/crates/tiny-skia) and shown with
 [softbuffer](https://crates.io/crates/softbuffer), and text is rendered with
-[fontdue](https://crates.io/crates/fontdue). The default theme follows the Fusion look.
+[fontdue](https://crates.io/crates/fontdue). The default theme is flat and neutral, light or dark.
 
 > Early stage. The API will change.
 
@@ -33,7 +33,7 @@ pixelui redraws only when something changed, and a `Waker` lets background threa
 | Dialogs | `FileDialog` (open, save, choose folder; filters, hidden files), `toast` notifications |
 | Windows | `ui.window(...)` opens more OS windows |
 
-Also included: an embedded DejaVu font with system fallbacks for CJK, light/dark/system themes, HiDPI,
+Also included: embedded Inter and DejaVu fonts with system fallbacks for CJK, light/dark/system themes, HiDPI,
 clipboard, file drag and drop into the window, and images.
 
 ## Examples
@@ -70,4 +70,4 @@ Set `PIXELUI_DEBUG=1` to log window events.
 
 ## License
 
-MIT. The embedded DejaVu fonts are under their own free license, see `fonts/LICENSE-DejaVu`.
+MIT. The embedded fonts are under their own free licenses, see `fonts/LICENSE-Inter` and `fonts/LICENSE-DejaVu`.

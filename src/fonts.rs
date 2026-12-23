@@ -1,4 +1,4 @@
-//! Embedded fonts (DejaVu, see fonts/LICENSE-DejaVu) and a glyph cache.
+//! Embedded fonts (Inter and DejaVu, see fonts/LICENSE-*) and a glyph cache.
 use fontdue::{Font, FontSettings, Metrics};
 use std::{cell::RefCell, collections::HashMap, hash::{BuildHasherDefault, Hasher}, sync::mpsc};
 
@@ -22,7 +22,7 @@ type Glyph = (Metrics, Vec<u8>);
 
 pub(crate) struct Fonts {
     /// Parsed on first use; Bold and Mono are often not needed at startup.
-    fonts: [std::cell::OnceCell<Font>; 3],
+    fonts: [std::cell::OnceCell<Font>; 4],
     fallback: Vec<Font>,
     /// None: not needed yet. Fonts arrive here from the loader thread.
     loader: Option<mpsc::Receiver<Font>>,
@@ -34,8 +34,10 @@ pub(crate) struct Fonts {
 
 thread_local! { pub(crate) static FONTS: RefCell<Fonts> = RefCell::new(Fonts::load()); }
 
-const SANS: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
-const BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf");
+const SANS: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
+const BOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.ttf");
+/// Has many symbols (arrows, shapes) that Inter lacks.
+const SYMBOLS: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
 const MONO: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
 
 /// System fonts tried for characters DejaVu does not have (CJK, emoji, …).
@@ -52,6 +54,7 @@ impl Fonts {
     fn font(&self, id: FontId) -> &Font {
         self.fonts[id as usize].get_or_init(|| Font::from_bytes([SANS, BOLD, MONO][id as usize], FontSettings::default()).expect("pixelui: embedded font"))
     }
+    fn symbols(&self) -> &Font { self.fonts[3].get_or_init(|| Font::from_bytes(SYMBOLS, FontSettings::default()).expect("pixelui: embedded font")) }
     /// The fallback fonts are tens of MB (CJK) and take long to parse: only when a character needs them, on a thread.
     fn start_fallback(&mut self) {
         if std::mem::replace(&mut self.fallback_started, true) { return; }
@@ -69,6 +72,7 @@ impl Fonts {
         if !self.cache.contains_key(&key) {
             let main = self.font(id);
             let g = if main.lookup_glyph_index(c) != 0 || c.is_control() || c == ' ' { main.rasterize(c, size) }
+                else if self.symbols().lookup_glyph_index(c) != 0 { self.symbols().rasterize(c, size) }
                 else if let Some(fb) = self.fallback.iter().find(|f| f.lookup_glyph_index(c) != 0) { fb.rasterize(c, size) }
                 else {
                     let g = main.rasterize(c, size);

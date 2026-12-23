@@ -2,7 +2,7 @@
 use crate::{fonts::{self, FontId}, geom::Rect, input::{Button, Key, Mods}, ui::{layer, Id, Ui}};
 
 #[derive(Default, Clone)]
-struct PopupState { open: bool, pos: (f32, f32), size: (f32, f32), just_opened: bool, hot: Option<usize>, count: usize, sub: Option<usize>, sub_y: f32, keyboard: bool }
+struct PopupState { opened_at: Option<(f32, f32)>, open: bool, pos: (f32, f32), size: (f32, f32), just_opened: bool, hot: Option<usize>, count: usize, sub: Option<usize>, sub_y: f32, keyboard: bool }
 
 #[derive(Default, Clone)]
 struct Chain { rects: Vec<Rect>, prev: Vec<Rect>, close: bool }
@@ -28,10 +28,10 @@ impl<'u, 'a> Menu<'u, 'a> {
     fn width(&self) -> f32 { self.st.size.0.max(self.need_w).max(120.0) }
     fn row(&mut self, text: &str, shortcut: &str) -> (Rect, bool, usize) {
         let fs = self.ui.font_size();
-        let rh = self.ui.row_height() + 2.0;
+        let rh = self.ui.row_height();
         let w = fonts::text_width(FontId::Sans, fs, text) + if shortcut.is_empty() { 0.0 } else { fonts::text_width(FontId::Sans, fs, shortcut) + 40.0 } + 60.0;
         self.need_w = self.need_w.max(w);
-        let r = Rect::new(self.x + 2.0, self.y, self.width() - 4.0, rh);
+        let r = Rect::new(self.x + 5.0, self.y, self.width() - 10.0, rh);
         self.y += rh;
         let i = self.idx; self.idx += 1;
         let hovered = self.ui.mouse().is_some_and(|(mx, my)| r.contains(mx, my));
@@ -47,19 +47,19 @@ impl<'u, 'a> Menu<'u, 'a> {
         let t = self.ui.theme().clone();
         let fs = t.font_size;
         let hot = hot && enabled;
-        if hot { self.ui.fill_rounded(r, t.highlight, 2.0); }
-        let tc = if !enabled { t.disabled } else if hot { t.highlighted_text } else { t.window_text };
+        if hot { self.ui.fill_rounded(r, t.selection, t.radius - 2.0); }
+        let tc = if !enabled { t.disabled } else if hot { t.selection_text } else { t.window_text };
         if let Some(c) = checked {
             let b = Rect::new(r.x + 8.0, r.y + (r.h - 12.0) / 2.0, 12.0, 12.0);
             if c {
                 self.ui.line((b.x + 1.0, b.y + 6.0), (b.x + 4.5, b.y + 9.5), tc, 2.0);
                 self.ui.line((b.x + 4.5, b.y + 9.5), (b.x + 11.0, b.y + 2.0), tc, 2.0);
-            } else { self.ui.stroke_rounded(b, if hot { tc } else { t.dark }, 1.0, 2.0); }
+            }
         }
         self.ui.text_in(Rect::new(r.x + 28.0, r.y, r.w - 36.0, r.h), text, FontId::Sans, fs, tc, 0.0);
-        if !shortcut.is_empty() { self.ui.text_in(Rect::new(r.x, r.y, r.w - 12.0, r.h), shortcut, FontId::Sans, fs, tc, 1.0); }
+        if !shortcut.is_empty() { self.ui.text_in(Rect::new(r.x, r.y, r.w - 12.0, r.h), shortcut, FontId::Sans, fs - 1.0, if hot { tc } else { t.muted }, 1.0); }
         if hot && self.st.sub.is_some() && !self.st.keyboard { self.st.sub = None; }
-        let clicked = enabled && ((hot && self.ui.input().is_released(Button::Left) && !self.st.just_opened) || (self.enter && self.st.hot == Some(i)));
+        let clicked = enabled && ((hot && self.ui.input().is_released(Button::Left) && !self.st.just_opened && !self.opening_click()) || (self.enter && self.st.hot == Some(i)));
         if clicked { self.close_all(); }
         clicked
     }
@@ -91,8 +91,8 @@ impl<'u, 'a> Menu<'u, 'a> {
         let t = self.ui.theme().clone();
         if hot && !self.st.keyboard { self.st.sub = Some(i); self.st.sub_y = r.y; }
         let open = self.st.sub == Some(i);
-        let tc = if hot || open { t.highlighted_text } else { t.window_text };
-        if hot || open { self.ui.fill_rounded(r, t.highlight, 2.0); }
+        let tc = if hot || open { t.selection_text } else { t.window_text };
+        if hot || open { self.ui.fill_rounded(r, t.selection, t.radius - 2.0); }
         self.ui.text_in(Rect::new(r.x + 28.0, r.y, r.w - 36.0, r.h), text, FontId::Sans, t.font_size, tc, 0.0);
         let (ax, ay) = (r.right() - 12.0, r.y + r.h / 2.0);
         self.ui.polygon(vec![(ax, ay - 4.0), (ax + 4.0, ay), (ax, ay + 4.0)], tc);
@@ -108,6 +108,11 @@ impl<'u, 'a> Menu<'u, 'a> {
             let layer = self.layer + 1;
             run_popup(self.ui, root, sid, layer, false, f);
         }
+    }
+    /// The button that opened the menu is released where it was pressed. If the menu had to move over that place
+    /// (small window), this must not choose the entry there.
+    fn opening_click(&self) -> bool {
+        self.st.opened_at.zip(self.ui.mouse()).is_some_and(|(a, m)| (a.0 - m.0).abs() + (a.1 - m.1).abs() < 5.0)
     }
     fn close_all(&mut self) { self.ui.state::<Chain>(self.root.with("chain")).close = true; }
 }
@@ -147,15 +152,17 @@ fn run_popup(ui: &mut Ui, root: Id, id: Id, layer_no: u8, is_root: bool, f: impl
     let new_size = (need_w.max(120.0), used_h);
     if (new_size.0 - st2.size.0).abs() > 0.5 || (new_size.1 - st2.size.1).abs() > 0.5 { st2.size = new_size; pu.repaint(); }
     st2.just_opened = false;
+    if pu.input().is_released(Button::Left) { st2.opened_at = None; }
     // background + shadow behind the items just drawn
     let bg = Rect::new(x, y, new_size.0, used_h);
     {
         let items = pu.f().layers.entry(layer_no).or_default();
         let clip = win;
         let mk = |cmd| crate::render::Item { cmd, clip };
-        items.insert(start, mk(crate::render::Cmd::Stroke { r: bg, c: t.border, w: 1.0, radius: 3.0 }));
-        items.insert(start, mk(crate::render::Cmd::Fill { r: bg, c: t.base.mix(t.window, 0.3), radius: 3.0 }));
-        items.insert(start, mk(crate::render::Cmd::Fill { r: bg.translate(2.0, 3.0), c: t.shadow, radius: 4.0 }));
+        items.insert(start, mk(crate::render::Cmd::Stroke { r: bg, c: t.border, w: 1.0, radius: 9.0 }));
+        items.insert(start, mk(crate::render::Cmd::Fill { r: bg, c: t.base, radius: 9.0 }));
+        items.insert(start, mk(crate::render::Cmd::Fill { r: bg.expand(1.0).translate(0.0, 3.0), c: t.shadow, radius: 10.0 }));
+        items.insert(start, mk(crate::render::Cmd::Fill { r: bg.expand(4.0).translate(0.0, 5.0), c: t.shadow.with_alpha(t.shadow.a / 2), radius: 13.0 }));
     }
     pu.block(bg);
     let chain_id = root.with("chain");
@@ -169,8 +176,9 @@ fn run_popup(ui: &mut Ui, root: Id, id: Id, layer_no: u8, is_root: bool, f: impl
 impl Ui<'_> {
     /// Open the popup menu `id` at (x, y).
     pub fn open_popup(&mut self, id: Id, x: f32, y: f32) {
+        let opened_at = if self.input().pressed.iter().any(|p| p.0 == Button::Left) { self.mouse() } else { None };
         let st = self.state::<PopupState>(id);
-        *st = PopupState { open: true, pos: (x, y), just_opened: true, size: st.size, ..Default::default() };
+        *st = PopupState { open: true, pos: (x, y), just_opened: true, opened_at, size: st.size, ..Default::default() };
         let chain = self.state::<Chain>(id.with("chain")); chain.close = false; chain.prev.clear();
         self.repaint();
     }
@@ -238,9 +246,9 @@ impl MenuBar<'_, '_> {
             self.ui.state::<PopupState>(pid).just_opened = false;
         }
         let open = bs.open == Some(i);
-        if open { self.ui.fill_rounded(tr, t.highlight, 2.0); }
-        else if resp.hovered { self.ui.fill_rounded(tr, t.button.mix(t.light, 0.5), 2.0); }
-        let tc = if open { t.highlighted_text } else { t.window_text };
+        if open { self.ui.fill_rounded(tr, t.selection, t.radius - 1.0); }
+        else if resp.hovered { self.ui.fill_rounded(tr, t.mid.with_alpha(150), t.radius - 1.0); }
+        let tc = if open { t.selection_text } else { t.window_text };
         self.ui.text_in(tr, title, FontId::Sans, t.font_size, tc, 0.5);
         if open {
             let bar = self.r;
@@ -266,15 +274,15 @@ impl Ui<'_> {
             if self.key(Key::Up, Mods::NONE) && *selected > 0 { *selected -= 1; changed = true; }
             if self.key(Key::Space, Mods::NONE) || self.key(Key::Down, Mods::ALT) { self.open_popup(pid, r.x, r.bottom()); }
         }
-        let bg = if resp.hovered { t.button.mix(t.light, 0.5) } else { t.button };
+        let bg = if resp.hovered { t.hover } else { t.button };
         self.fill_rounded(r, t.border, t.radius);
-        self.fill_rounded(r.shrink(1.0), bg, t.radius);
+        self.fill_rounded(r.shrink(1.0), bg, t.radius - 1.0);
         if focused { self.stroke_rounded(r, t.highlight, 1.0, t.radius); }
         let text = items.get(*selected).map(|s| s.as_str()).unwrap_or("");
         let tc = if self.enabled { t.button_text } else { t.disabled };
-        self.text_in(Rect::new(r.x + 6.0, r.y, r.w - 26.0, r.h), text, FontId::Sans, t.font_size, tc, 0.0);
+        self.text_in(Rect::new(r.x + 9.0, r.y, r.w - 29.0, r.h), text, FontId::Sans, t.font_size, tc, 0.0);
         let (ax, ay) = (r.right() - 14.0, r.y + r.h / 2.0);
-        self.polygon(vec![(ax - 4.0, ay - 2.0), (ax + 4.0, ay - 2.0), (ax, ay + 3.0)], tc);
+        self.line((ax - 4.0, ay - 2.0), (ax, ay + 2.0), t.muted, 1.6); self.line((ax, ay + 2.0), (ax + 4.0, ay - 2.0), t.muted, 1.6);
         let w = r.w;
         let mut pick = None;
         self.popup_menu_ex(pid, &[r], |m| {
@@ -288,14 +296,13 @@ impl Ui<'_> {
     /// Editable text field with a drop-down of suggestions (history). Returns the edit response.
     pub fn combo_edit(&mut self, id: Id, r: Rect, text: &mut String, items: &[String]) -> super::text_edit::EditResponse {
         let t = self.theme().clone();
-        let (br, er) = r.cut_right(20.0);
-        let mut resp = self.text_edit(id, er, text);
+        let br = r.cut_right(24.0).0;
+        let mut resp = self.text_edit_inset(id, r, text, 22.0);
         let pid = id.with("popup");
         let b = self.interact(br, id.with("btn"));
-        self.fill_rounded(br, if b.hovered { t.button.mix(t.light, 0.5) } else { t.button }, 2.0);
-        self.stroke_rounded(br, t.border, 1.0, 2.0);
+        if b.hovered { self.fill_rounded(br.shrink(3.0), t.hover, t.radius - 2.0); }
         let (ax, ay) = br.center();
-        self.polygon(vec![(ax - 4.0, ay - 2.0), (ax + 4.0, ay - 2.0), (ax, ay + 3.0)], t.button_text);
+        self.line((ax - 4.0, ay - 2.0), (ax, ay + 2.0), t.muted, 1.6); self.line((ax, ay + 2.0), (ax + 4.0, ay - 2.0), t.muted, 1.6);
         if (b.pressed || (resp.focused && self.key(Key::Down, Mods::ALT))) && !items.is_empty() {
             if self.popup_open(pid) { self.close_popup(pid) } else { self.open_popup(pid, r.x, r.bottom()); }
         }
