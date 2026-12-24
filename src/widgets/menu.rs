@@ -63,6 +63,8 @@ impl<'u, 'a> Menu<'u, 'a> {
         if clicked { self.close_all(); }
         clicked
     }
+    /// Was this key pressed while the menu is open? Closes the menu then.
+    pub fn key(&mut self, key: Key) -> bool { let hit = self.ui.key(key, Mods::NONE); if hit { self.close_all(); } hit }
     /// A check item that toggles `value`; returns true when toggled.
     pub fn check(&mut self, text: &str, shortcut: &str, value: &mut bool) -> bool {
         let c = self.item_ex(text, shortcut, true, Some(*value));

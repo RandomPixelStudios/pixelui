@@ -62,19 +62,28 @@ fn with_clip<R>(f: impl FnOnce(&mut arboard::Clipboard) -> R) -> Option<R> {
     })
 }
 
+/// Clipboard of a [`crate::Headless`] app: only in memory, the one of the desktop stays untouched.
+#[derive(Default)]
+struct Fake { text: Option<String>, files: Option<(Vec<std::path::PathBuf>, bool)> }
+thread_local! { static FAKE: RefCell<Option<Fake>> = const { RefCell::new(None) }; }
+pub(crate) fn use_fake_clipboard() { FAKE.with(|f| { f.borrow_mut().get_or_insert_default(); }); }
+fn fake<R>(f: impl FnOnce(&mut Fake) -> R) -> Option<R> { FAKE.with(|c| c.borrow_mut().as_mut().map(f)) }
+
 /// Put text on the clipboard.
-pub fn set_clipboard(text: &str) { with_clip(|c| { let _ = c.set_text(text.to_string()); }); }
+pub fn set_clipboard(text: &str) { if fake(|f| *f = Fake { text: Some(text.into()), files: None }).is_some() { return; } with_clip(|c| { let _ = c.set_text(text.to_string()); }); }
 /// Put an RGBA image on the clipboard. False if that failed.
 pub fn set_clipboard_image(w: u32, h: u32, rgba: &[u8]) -> bool {
+    if fake(|f| *f = Fake::default()).is_some() { return true; }
     with_clip(|c| c.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Borrowed(rgba) }).is_ok()).unwrap_or(false)
 }
 /// Read text from the clipboard.
-pub fn clipboard() -> Option<String> { with_clip(|c| c.get_text().ok()).flatten() }
+pub fn clipboard() -> Option<String> { if let Some(t) = fake(|f| f.text.clone()) { return t; } with_clip(|c| c.get_text().ok()).flatten() }
 
 /// Put a list of files on the clipboard the way file managers do, copied or `cut`, so they can be pasted
 /// in Dolphin, Nautilus, Thunar, Explorer…: text/uri-list plus the cut markers of GNOME and KDE on Linux,
 /// CF_HDROP plus "Preferred DropEffect" on Windows. Returns false if the clipboard refused it.
 pub fn set_clipboard_files_cut(paths: &[std::path::PathBuf], cut: bool) -> bool {
+    if fake(|f| *f = Fake { text: None, files: Some((paths.to_vec(), cut)) }).is_some() { return true; }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if let Some(h) = crate::wldnd::handle() && h.set_clipboard(paths.to_vec(), cut) { return true; }
@@ -90,6 +99,7 @@ pub fn set_clipboard_files(paths: &[std::path::PathBuf]) -> bool { set_clipboard
 
 /// Files on the clipboard and whether they were cut, as other file managers put them there. None if there are none.
 pub fn clipboard_files_cut() -> Option<(Vec<std::path::PathBuf>, bool)> {
+    if let Some(r) = fake(|f| f.files.clone()) { return r; }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if let Some(h) = crate::wldnd::handle() { if let Some(r) = h.clipboard() { return Some(r); } }

@@ -70,7 +70,7 @@ impl Shortcut {
         let s = s.trim();
         if s.is_empty() { return None; }
         let mut mods = Mods::NONE;
-        let parts: Vec<&str> = if s.ends_with("++") { let mut v: Vec<&str> = s[..s.len() - 2].split('+').collect(); v.push("+"); v } else { s.split('+').collect() };
+        let parts: Vec<&str> = if s == "+" { vec![s] } else if s.to_lowercase().ends_with("num+") { let mut v: Vec<&str> = s[..s.len() - 4].split('+').filter(|p| !p.is_empty()).collect(); v.push(&s[s.len() - 4..]); v } else if s.ends_with("++") { let mut v: Vec<&str> = s[..s.len() - 2].split('+').collect(); v.push("+"); v } else { s.split('+').collect() };
         let (last, rest) = parts.split_last()?;
         for p in rest {
             match p.to_lowercase().as_str() { "ctrl" => mods.ctrl = true, "alt" => mods.alt = true, "shift" => mods.shift = true,
@@ -100,6 +100,8 @@ pub struct Input {
     pub dropped: Vec<PathBuf>,
     pub hovered_files: bool,
     pub focused: bool,
+    /// Enter was pressed in a text field (or passed on with [`crate::Ui::submit`]): the default button of the dialog on the same layer reacts.
+    pub(crate) submitted: Option<u8>,
     /// Pointer moves that arrived after a button press/release in the same batch: applied next frame,
     /// so the press is handled where it happened, not where the pointer went afterwards.
     pub(crate) mouse_after: Option<(f32, f32)>,
@@ -107,11 +109,24 @@ pub struct Input {
 
 impl Input {
     pub(crate) fn clear_frame(&mut self) {
-        self.pressed.clear(); self.released.clear(); self.wheel = (0.0, 0.0); self.keys.clear(); self.text.clear(); self.dropped.clear();
+        self.submitted = None; self.pressed.clear(); self.released.clear(); self.wheel = (0.0, 0.0); self.keys.clear(); self.text.clear(); self.dropped.clear();
         if let Some(m) = self.mouse_after.take() { self.mouse = Some(m); }
     }
+    /// Keys, text or mouse buttons that no frame has handled yet.
+    pub(crate) fn has_events(&self) -> bool { !self.keys.is_empty() || !self.text.is_empty() || !self.pressed.is_empty() || !self.released.is_empty() }
     pub fn is_pressed(&self, b: Button) -> bool { self.pressed.iter().any(|p| p.0 == b) }
     pub fn is_double(&self) -> bool { self.pressed.iter().any(|p| p.0 == Button::Left && p.1) }
     pub fn is_released(&self, b: Button) -> bool { self.released.contains(&b) }
     pub fn is_down(&self, b: Button) -> bool { self.down[b as usize] }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+    #[test]
+    fn plus_keys_can_be_read() {
+        for (s, ctrl, key) in [("+", false, Key::Char('+')), ("Num+", false, Key::NumPlus), ("Ctrl+Num+", true, Key::NumPlus), ("Ctrl++", true, Key::Char('+')), ("Ctrl+A", true, Key::Char('a'))] {
+            assert_eq!(Shortcut::parse(s), Some(Shortcut { mods: Mods { ctrl, ..Mods::NONE }, key }), "{s}");
+        }
+    }
 }

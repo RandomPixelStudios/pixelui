@@ -17,7 +17,7 @@ pub mod layer { pub const BASE: u8 = 0; pub const POPUP: u8 = 1; pub const MODAL
 
 /// Mouse cursor shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Cursor { #[default] Default, Pointer, Text, ResizeH, ResizeV, Wait, Move, NotAllowed }
+pub enum Cursor { #[default] Default, Pointer, Text, ResizeH, ResizeV, Wait, Move, NotAllowed, Hidden }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Response {
@@ -78,12 +78,14 @@ pub(crate) struct Frame {
     pub close_requested: bool,
     pub cursor: Cursor,
     pub title: String,
+    pub maximized: bool,
+    pub fullscreen: bool,
 }
 
 impl Frame {
     pub fn new(size: (f32, f32)) -> Self {
         Self { input: Input { focused: true, ..Default::default() }, layers: Default::default(), prev: Vec::new(), size,
-            mem: Memory::default(), close_requested: false, cursor: Cursor::Default, title: String::new() }
+            mem: Memory::default(), close_requested: false, cursor: Cursor::Default, title: String::new(), maximized: false, fullscreen: false }
     }
 }
 
@@ -144,6 +146,8 @@ impl<'a> Ui<'a> {
 
     pub fn theme(&self) -> &Theme { &self.s.theme }
     pub fn set_theme(&mut self, t: Theme) { if self.s.theme != t { self.s.theme = t; self.repaint(); } }
+    /// Draw something with other colours.
+    pub fn with_theme<R>(&mut self, t: Theme, f: impl FnOnce(&mut Ui) -> R) -> R { let old = std::mem::replace(&mut self.s.theme, t); let r = f(self); self.s.theme = old; r }
     pub fn font_size(&self) -> f32 { self.s.theme.font_size }
     pub fn row_height(&self) -> f32 { self.s.theme.row_height }
     pub fn text_width(&self, s: &str) -> f32 { fonts::text_width(FontId::Sans, self.font_size(), s) }
@@ -166,6 +170,8 @@ impl<'a> Ui<'a> {
     pub fn image_pixelated(&mut self, r: Rect, img: &Image) { self.push(Cmd::Image { r, img: img.clone(), smooth: false }) }
     /// Draw text with its top-left corner at (x, y).
     pub fn text_at(&mut self, x: f32, y: f32, s: &str, font: FontId, size: f32, c: Color) {
+        // far outside the visible part (long texts in scroll areas)
+        if y > self.clip.bottom() || y + size * 2.0 < self.clip.y { return; }
         if !s.is_empty() { self.push(Cmd::Text { x, y, s: s.to_string(), font, size, c }) }
     }
     /// Text in `r`, vertically centred; `align` 0 = left, 0.5 = centre, 1 = right; elided with "…" if too long.
@@ -292,6 +298,18 @@ impl<'a> Ui<'a> {
     pub fn focusable(&mut self, id: Id) {
         let m = &mut self.f().mem; m.focus_order.push(id); if m.focus == Some(id) { m.focus_seen = true; }
     }
+    /// Let the default button of the dialog react as if Enter was pressed there (for a list that used the key).
+    pub fn submit(&mut self) { let l = self.layer; self.f().input.submitted = Some(l); }
+    pub(crate) fn take_submit(&mut self) -> bool {
+        // not a dialog that only opened because of this Enter
+        let l = self.layer;
+        self.keys_allowed() && self.f().input.submitted.take_if(|s| *s == l).is_some()
+    }
+    /// Let this window fill the whole screen, without a frame.
+    pub fn set_fullscreen(&mut self, on: bool) { self.f().fullscreen = on; }
+    pub fn is_fullscreen(&self) -> bool { self.fr().fullscreen }
+    /// Is this window maximized?
+    pub fn is_maximized(&self) -> bool { self.fr().maximized }
     pub fn window_has_focus(&self) -> bool { self.fr().input.focused }
 
     // ---------------------------------------------------------------- state & control

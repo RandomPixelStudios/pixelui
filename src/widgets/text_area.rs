@@ -26,6 +26,10 @@ pub struct TextBuffer {
     /// First visible visual row and horizontal scroll in pixels.
     pub scroll_row: usize,
     pub scroll_x: f32,
+    /// Every occurrence of this text (case sensitive?) is highlighted.
+    pub mark: Option<(String, bool)>,
+    /// Rows that fit into the widget (last frame).
+    pub visible_rows: usize,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     version: u64,
@@ -60,12 +64,14 @@ impl TextBuffer {
         let mut lines: Vec<String> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
         if lines.is_empty() { lines.push(String::new()); }
         Self { lines, cursor: (0, 0), anchor: (0, 0), read_only: false, wrap: false, line_numbers: false, tab_width: 4,
-            font: FontId::Mono, font_size: 13.0, soft_tabs: false, modified: false, scroll_row: 0, scroll_x: 0.0,
+            font: FontId::Mono, font_size: 13.0, soft_tabs: false, modified: false, scroll_row: 0, scroll_x: 0.0, mark: None, visible_rows: 0,
             undo: Vec::new(), redo: Vec::new(), version: 0, wrap_cache: None, saved_depth: Some(0), want_visible: false, preferred_x: None }
     }
     pub fn text(&self) -> String { self.lines.join("\n") }
     pub fn set_text(&mut self, text: &str) { let keep = (self.read_only, self.wrap, self.line_numbers, self.tab_width, self.font, self.font_size, self.soft_tabs);
         *self = Self::new(text); (self.read_only, self.wrap, self.line_numbers, self.tab_width, self.font, self.font_size, self.soft_tabs) = keep; }
+    /// Rows on the screen for the whole text (wrapped lines have several), as of the last frame.
+    pub fn total_rows(&self) -> usize { self.wrap_cache.as_ref().map_or(self.lines.len(), |w| w.2.total()) }
     pub fn line_count(&self) -> usize { self.lines.len() }
     pub fn has_selection(&self) -> bool { self.cursor != self.anchor }
     pub fn selection(&self) -> (Pos, Pos) { if self.cursor <= self.anchor { (self.cursor, self.anchor) } else { (self.anchor, self.cursor) } }
@@ -271,6 +277,7 @@ impl Ui<'_> {
         let inner = r.shrink(1.0);
         let text_w0 = inner.w - gutter - SCROLLBAR - 6.0;
         let before = (buf.cursor, buf.anchor, buf.version);
+        let mark = buf.mark.clone().filter(|m| !m.0.is_empty()).map(|(m, case)| (if case { m } else { m.to_lowercase() }, case));
         let vis_rows = ((inner.h - if buf.wrap { 0.0 } else { SCROLLBAR }) / lh).floor().max(1.0) as usize;
 
         // ---- keyboard
@@ -383,6 +390,7 @@ impl Ui<'_> {
             }
             buf.want_visible = false;
         }
+        buf.visible_rows = vis_rows;
         buf.scroll_row = buf.scroll_row.min(total_rows.saturating_sub(vis_rows));
         out.changed = buf.version != before.2;
         out.cursor_moved = buf.cursor != before.0;
@@ -418,6 +426,15 @@ impl Ui<'_> {
                 if (l != sa.0 || from >= s) && x1 > x0 { tc.fill(Rect::new(x0, y, x1 - x0, lh), t.highlight.with_alpha(110)); }
             }
             let seg: String = line.chars().skip(s).take(e - s).collect();
+            if let Some((m, case)) = &mark {
+                let hay = if *case { seg.clone() } else { seg.to_lowercase() };
+                for (b, _) in hay.match_indices(m.as_str()) {
+                    let from = s + clen(&hay[..b]);
+                    let x0 = text_x0 + buf.x_of(&line, s, from) - buf.scroll_x;
+                    let w = buf.x_of(&line, from, from + clen(m));
+                    tc.fill(Rect::new(x0, y + 1.0, w, lh - 2.0), crate::geom::Color::rgb(255, 190, 0).with_alpha(90));
+                }
+            }
             let disp = seg.replace('\t', &" ".repeat(buf.tab_width));
             if !buf.wrap { max_w = max_w.max(fonts::text_width(buf.font, fs, &disp)); }
             tc.text_at(text_x0 - buf.scroll_x, y + 1.0, &disp, buf.font, fs, t.text);

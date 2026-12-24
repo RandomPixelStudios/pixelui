@@ -63,7 +63,7 @@ pub fn run<A: App + 'static>(spec: WindowSpec, theme: Theme, make: impl FnOnce(W
 fn debug() -> bool { static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *D.get_or_init(|| std::env::var_os("PIXELUI_DEBUG").is_some()) }
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
-struct Win { window: Rc<Window>, surface: Surface, pix: Option<tiny_skia::Pixmap>, size: (u32, u32), cursor: Cursor, spec: WindowSpec }
+struct Win { window: Rc<Window>, surface: Surface, pix: Option<tiny_skia::Pixmap>, size: (u32, u32), cursor: Cursor, fullscreen: bool, spec: WindowSpec }
 
 struct Runner<A: App> {
     app: A, main_spec: WindowSpec, wins: HashMap<u64, Win>, ids: HashMap<WindowId, u64>, sh: Shared,
@@ -87,7 +87,7 @@ fn make_window(el: &ActiveEventLoop, spec: &WindowSpec) -> Win {
     let window = Rc::new(el.create_window(attrs).expect("pixelui: cannot open window"));
     let ctx = softbuffer::Context::new(window.clone()).expect("pixelui: softbuffer");
     let surface = softbuffer::Surface::new(&ctx, window.clone()).expect("pixelui: surface");
-    Win { window, surface, pix: None, size: (0, 0), cursor: Cursor::Default, spec: spec.clone() }
+    Win { window, surface, pix: None, size: (0, 0), cursor: Cursor::Default, fullscreen: false, spec: spec.clone() }
 }
 
 fn map_named(n: &NamedKey) -> Option<Key> {
@@ -104,48 +104,51 @@ fn map_named(n: &NamedKey) -> Option<Key> {
     })
 }
 
-impl<A: App> Runner<A> {
-    fn frame(&mut self) {
-        for f in self.sh.frames.values_mut() {
-            f.layers.clear();
-            f.mem.blockers.clear(); f.mem.key_layer = 0; f.mem.focus_order.clear(); f.mem.focus_seen = false;
-            f.cursor = Cursor::Default;
-        }
-        self.sh.declared.clear();
-        self.sh.repaint_at = None;
-        {
-            let size = self.sh.frames[&MAIN_WINDOW].size;
-            let full = Rect::new(0.0, 0.0, size.0, size.1);
-            let mut ui = Ui { s: &mut self.sh, win: MAIN_WINDOW, rect: full, clip: full, layer: layer::BASE, enabled: true };
-            let bg = ui.theme().window; ui.fill(full, bg);
-            self.app.update(&mut ui);
-            ui.draw_toasts();
-        }
-        let declared: Vec<u64> = self.sh.declared.iter().map(|d| d.0).collect();
-        self.sh.frames.retain(|k, _| *k == MAIN_WINDOW || declared.contains(k));
-        for f in self.sh.frames.values_mut() {
-            // Tab focus navigation when nobody used the Tab key
-            let tab = f.input.keys.iter_mut().find(|k| !k.used && k.key == Key::Tab && !k.mods.ctrl && !k.mods.alt);
-            if let Some(t) = tab {
-                let order = &f.mem.focus_order;
-                if !order.is_empty() {
-                    t.used = true;
-                    let cur = f.mem.focus.and_then(|id| order.iter().position(|o| *o == id));
-                    let n = order.len();
-                    let next = match cur { Some(i) if t.mods.shift => (i + n - 1) % n, Some(i) => (i + 1) % n, None => 0 };
-                    f.mem.focus = Some(order[next]);
-                    self.sh.repaint_at = Some(Instant::now());
-                }
-            }
-            f.mem.blockers_prev = std::mem::take(&mut f.mem.blockers);
-            f.mem.key_layer_prev = f.mem.key_layer;
-            f.mem.focus_order_prev = std::mem::take(&mut f.mem.focus_order);
-            if f.input.is_released(Button::Left) && f.mem.active.is_some() { f.mem.active = None; }
-            if f.input.mouse_after.is_some() { self.sh.repaint_at = Some(Instant::now()); }
-            f.input.clear_frame();
-            f.close_requested = false;
-        }
+/// One pass of the app over the collected input (without painting).
+pub(crate) fn update<A: App>(app: &mut A, sh: &mut Shared) {
+    for f in sh.frames.values_mut() {
+        f.layers.clear();
+        f.mem.blockers.clear(); f.mem.key_layer = 0; f.mem.focus_order.clear(); f.mem.focus_seen = false;
+        f.cursor = Cursor::Default;
     }
+    sh.declared.clear();
+    sh.repaint_at = None;
+    {
+        let size = sh.frames[&MAIN_WINDOW].size;
+        let full = Rect::new(0.0, 0.0, size.0, size.1);
+        let mut ui = Ui { s: &mut *sh, win: MAIN_WINDOW, rect: full, clip: full, layer: layer::BASE, enabled: true };
+        let bg = ui.theme().window; ui.fill(full, bg);
+        app.update(&mut ui);
+        ui.draw_toasts();
+    }
+    let declared: Vec<u64> = sh.declared.iter().map(|d| d.0).collect();
+    sh.frames.retain(|k, _| *k == MAIN_WINDOW || declared.contains(k));
+    for f in sh.frames.values_mut() {
+        // Tab focus navigation when nobody used the Tab key
+        let tab = f.input.keys.iter_mut().find(|k| !k.used && k.key == Key::Tab && !k.mods.ctrl && !k.mods.alt);
+        if let Some(t) = tab {
+            let order = &f.mem.focus_order;
+            if !order.is_empty() {
+                t.used = true;
+                let cur = f.mem.focus.and_then(|id| order.iter().position(|o| *o == id));
+                let n = order.len();
+                let next = match cur { Some(i) if t.mods.shift => (i + n - 1) % n, Some(i) => (i + 1) % n, None => 0 };
+                f.mem.focus = Some(order[next]);
+                sh.repaint_at = Some(Instant::now());
+            }
+        }
+        f.mem.blockers_prev = std::mem::take(&mut f.mem.blockers);
+        f.mem.key_layer_prev = f.mem.key_layer;
+        f.mem.focus_order_prev = std::mem::take(&mut f.mem.focus_order);
+        if f.input.is_released(Button::Left) && f.mem.active.is_some() { f.mem.active = None; }
+        if f.input.mouse_after.is_some() { sh.repaint_at = Some(Instant::now()); }
+        f.input.clear_frame();
+        f.close_requested = false;
+    }
+}
+
+impl<A: App> Runner<A> {
+    fn frame(&mut self) { update(&mut self.app, &mut self.sh); }
 
     fn sync_windows(&mut self, el: &ActiveEventLoop) {
         let declared = std::mem::take(&mut self.sh.declared);
@@ -168,9 +171,15 @@ impl<A: App> Runner<A> {
     fn render_all(&mut self) {
         for (k, w) in self.wins.iter_mut() {
             let Some(f) = self.sh.frames.get_mut(k) else { continue };
+            if f.fullscreen != w.fullscreen {
+                w.fullscreen = f.fullscreen;
+                w.window.set_fullscreen(f.fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
+            }
             if f.cursor != w.cursor {
                 w.cursor = f.cursor;
+                w.window.set_cursor_visible(f.cursor != Cursor::Hidden);
                 w.window.set_cursor(match f.cursor {
+                    Cursor::Hidden => CursorIcon::Default,
                     Cursor::Default => CursorIcon::Default, Cursor::Pointer => CursorIcon::Pointer, Cursor::Text => CursorIcon::Text,
                     Cursor::ResizeH => CursorIcon::ColResize, Cursor::ResizeV => CursorIcon::RowResize, Cursor::Wait => CursorIcon::Wait,
                     Cursor::Move => CursorIcon::Move, Cursor::NotAllowed => CursorIcon::NotAllowed,
@@ -316,6 +325,11 @@ impl<A: App> ApplicationHandler for Runner<A> {
         let Some(&key) = self.ids.get(&wid) else { return };
         let Some(win) = self.wins.get(&key) else { return };
         let scale = win.window.scale_factor() as f32;
+        let maximized = win.window.is_maximized();
+        // the app handles one key press or click per frame: when the next one is already there (fast typing, slow frame)
+        // the last one gets its frame first, otherwise it would be lost
+        let next = match &ev { WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed, WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed, _ => false };
+        if next && self.sh.frames.get(&key).is_some_and(|f| f.input.has_events()) { self.frame(); }
         let Some(f) = self.sh.frames.get_mut(&key) else { return };
         self.dirty = true;
         match ev {
@@ -325,7 +339,7 @@ impl<A: App> ApplicationHandler for Runner<A> {
                 } else { f.close_requested = true; }
             }
             WindowEvent::RedrawRequested => { if let Some(f) = self.sh.frames.get_mut(&key) { f.prev.clear(); } }
-            WindowEvent::Resized(s) => { f.size = (s.width as f32 / scale, s.height as f32 / scale); }
+            WindowEvent::Resized(s) => { f.maximized = maximized; f.size = (s.width as f32 / scale, s.height as f32 / scale); }
             WindowEvent::ScaleFactorChanged { .. } => { f.prev.clear(); }
             WindowEvent::Focused(b) => { f.input.focused = b; if !b { f.input.mods = Mods::NONE; f.input.down = [false; 3]; } }
             WindowEvent::ModifiersChanged(m) => {

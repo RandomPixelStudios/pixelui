@@ -133,7 +133,7 @@ impl Ui<'_> {
                     (Key::Char('v'), true) | (Key::Insert, false) if !m.alt && (m.ctrl || shift) => {
                         if let Some(c) = platform::clipboard() { let c = c.replace(['\n', '\r'], " "); st.insert(text, &c); out.changed = true; }
                     }
-                    (Key::Enter, false) if m == Mods::NONE => out.submitted = true,
+                    (Key::Enter, false) if m == Mods::NONE => { out.submitted = true; self.submit(); }
                     _ => used = false,
                 }
                 if used { self.consume_key(i); }

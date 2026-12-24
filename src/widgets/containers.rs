@@ -56,7 +56,7 @@ impl Ui<'_> {
             if self.button_ex(br, l, i == 0, None).clicked { out = Some(i); }
             x -= 8.0;
         }
-        if out.is_none() && self.key(Key::Enter, Mods::NONE) { out = Some(0); }
+        if out.is_none() && (self.key(Key::Enter, Mods::NONE) || self.take_submit()) { out = Some(0); }
         if out.is_none() && !labels.is_empty() && self.key(Key::Escape, Mods::NONE) { out = Some(labels.len() - 1); }
         out
     }
@@ -88,17 +88,20 @@ impl Ui<'_> {
             let font = if act { FontId::Bold } else { FontId::Sans };
             let lr = if closable { Rect::new(tr.x + 8.0, tr.y, tr.w - 26.0, tr.h) } else { tr.shrink2(8.0, 0.0) };
             self.text_in(lr, l, font, t.font_size, if act { t.window_text } else { t.muted }, if closable { 0.0 } else { 0.5 });
+            let mut on_close = false;
             if closable && n > 1 {
                 let cr = Rect::new(tr.right() - 18.0, tr.y + (tr.h - 14.0) / 2.0, 14.0, 14.0);
                 let cresp = self.interact(cr, id.with(("close", i)));
+                on_close = cresp.hovered;
                 if cresp.hovered { self.fill_rounded(cr, t.mid, 3.0); }
                 let c = cr.center();
                 self.line((c.0 - 3.5, c.1 - 3.5), (c.0 + 3.5, c.1 + 3.5), t.muted, 1.3);
                 self.line((c.0 + 3.5, c.1 - 3.5), (c.0 - 3.5, c.1 + 3.5), t.muted, 1.3);
                 if cresp.clicked { out.close_clicked = Some(i); }
             }
-            if resp.pressed && out.close_clicked.is_none() { out.clicked = Some(i); }
-            if resp.double_clicked { out.double_clicked = Some(i); }
+            // the × closes a tab in the background without showing it first
+            if resp.pressed && !on_close { out.clicked = Some(i); }
+            if resp.double_clicked && !on_close { out.double_clicked = Some(i); }
             if resp.middle_clicked { out.middle_clicked = Some(i); }
             if resp.right_clicked { out.right_clicked = Some(i); }
             x += w;
